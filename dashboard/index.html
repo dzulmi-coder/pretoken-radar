@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pre-token Radar: launch values measured against priced peers</title>
+<title>Pre-token Radar: launch values against four tested models</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -12,17 +12,29 @@
     <span class="glyph" aria-hidden="true">◆</span>
     <div>
       <div class="wordmark">Pre-token Radar</div>
-      <div class="tagline">launch values measured against priced peers, not assumed</div>
+      <div class="tagline">four models, one held-out test, the winner printed with its error</div>
     </div>
   </div>
   <dl class="stamp" id="stamp"></dl>
 </header>
 
 <main>
+  <section class="panel calib">
+    <div class="calib-head">
+      <div>
+        <div class="calib-label">held-out error, MAE in log units</div>
+        <div class="calib-big" id="calib-headline">—</div>
+        <div class="calib-sub" id="calib-sub"></div>
+      </div>
+      <p class="body" id="calib-body"></p>
+    </div>
+    <div class="model-table" id="model-table"></div>
+  </section>
+
   <section class="panel method" id="method">
     <div class="method-head">
-      <h2>The multiple comes from the field</h2>
-      <button class="toggle" type="button" id="basis-toggle" aria-expanded="false">show the 33 category multiples</button>
+      <h2>The multiple comes from the field: a size curve, then the category</h2>
+      <button class="toggle" type="button" id="basis-toggle" aria-expanded="false">show the category multiples</button>
     </div>
     <p class="body" id="method-body"></p>
     <div class="formula" id="formula"></div>
@@ -68,7 +80,8 @@
             <th class="num"><button type="button" data-sort="change">7d</button></th>
             <th class="num"><button type="button" data-sort="age">Age</button></th>
             <th class="num"><button type="button" data-sort="multiple">Peer ×</button></th>
-            <th class="num"><button type="button" data-sort="implied">Implied value</button></th>
+            <th class="num"><button type="button" data-sort="odds">Pays 1×</button></th>
+            <th class="num"><button type="button" data-sort="implied">Implied value · 80% band</button></th>
           </tr>
         </thead>
         <tbody id="rows"></tbody>
@@ -78,13 +91,13 @@
 
   <section class="panel">
     <div class="panel-head">
-      <h2>Priced peers</h2>
+      <h2>Priced peers, and what a given size is worth</h2>
       <p class="note" id="peer-note"></p>
     </div>
     <div class="table-wrap short">
       <table class="peers">
         <thead>
-          <tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">MC / TVL</th></tr>
+          <tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">MC / TVL</th><th class="num">size curve</th></tr>
         </thead>
         <tbody id="peer-rows"></tbody>
       </table>
