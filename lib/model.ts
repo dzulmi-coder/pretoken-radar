@@ -141,6 +141,7 @@ export interface Economics {
   roi_median: number;
   roi_p10: number;
   win_share: number;
+  multiple_used: number;
   category_median_multiple: number;
 }
 
@@ -565,6 +566,7 @@ function holdDaysFor(age: number | null): number {
 function economicsFor(
   p: SnapshotProtocol,
   cat: CategoryBasis | undefined,
+  centre: number,
   growthMult: number,
   maturityMult: number,
   age: number | null,
@@ -573,7 +575,8 @@ function economicsFor(
 ): Economics {
   const capital = capitalFor(p.tvl_usd);
   const gas = gasFor(p.chains);
-  const centre = cat === undefined ? Math.log(0.2) : cat.centre;
+  // The row's own centre, not its category's average: a $2.7B vault must not be costed at what a
+  // $500M one in the same category is worth.
   const sigmaEff = cat === undefined ? 1 : cat.sigma;
   const scale = growthMult * maturityMult;
   const payoff = (m: number) => capital * clamp(m, 0, model.max_multiple) * scale;
@@ -593,6 +596,7 @@ function economicsFor(
     roi_median: round4((med - gas) / capital),
     roi_p10: round4((p10 - gas) / capital),
     win_share: round4(winShare),
+    multiple_used: round4(clamp(Math.exp(centre), model.min_multiple, model.max_multiple)),
     category_median_multiple: round4(cat === undefined ? 0.2 : cat.used),
   };
 }
@@ -799,7 +803,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const board: BoardRow[] = scored.map(({ p, v }, i) => {
     const ranks = draws.map((d) => d[i]!);
     const winShare = v.cat === undefined ? 0 : v.winShare;
-    const eco = economicsFor(p, v.cat, v.s.growthMult, v.s.maturityMult, v.s.age, model, winShare);
+    const eco = economicsFor(p, v.cat, v.centre, v.s.growthMult, v.s.maturityMult, v.s.age, model, winShare);
     const dispersion = v.cat?.dispersion ?? Math.exp(2 * model.z80 * v.sigmaEff);
     return {
       rank: i + 1,
