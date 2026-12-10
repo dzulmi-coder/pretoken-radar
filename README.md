@@ -2,9 +2,9 @@
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/competitions/token-radar-01)
 
-[![rank](https://make.fun/badge/token-radar-01/dzulmi-7/pretoken-radar/rank.svg)](https://make.fun/competitions/token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/dzulmi-coder/pretoken-radar/rank.svg)](https://make.fun/competitions/token-radar-01)
 
-[![reward](https://make.fun/badge/token-radar-01/dzulmi-7/pretoken-radar/reward.svg)](https://make.fun/competitions/token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/dzulmi-coder/pretoken-radar/reward.svg)](https://make.fun/competitions/token-radar-01)
 
 An entry for make.fun's **token-radar-01** bounty: rank the protocols in the sealed DefiLlama snapshot that
 have no token yet by the value their launch would imply, state how wrong that value is likely to be, and
@@ -85,10 +85,12 @@ derivatives) are not protocols awaiting a launch, so they are ranked out. The bo
 watchlist slugs and ranks 158 protocols on top of them, 198 rows in all.
 
 The dashboard is static, makes no network request and reads only the `data.js` `main.ts` writes beside it:
-the four-model comparison with its error bars, a sortable and filterable board carrying each row's band
-and the category's measured odds, a per-protocol drawer that recomputes the derivation in front of the
-reader and lists both the peers and what the size curve says, and the priced-peer table with the size
-curve beside the market's own reading.
+the five-model comparison with its held-out error, a sortable and filterable board carrying each row's
+band, a full-page detail for every protocol that recomputes the derivation in front of the reader, prints
+the farm plan with its cost and time, and sets the row against its priced peers, a live-token view that
+shows the market cap over TVL the model is fitted on, and a model page that prints the arithmetic and all
+33 category medians the blend uses. Four screenshots: the board, a protocol page, the live-token view and
+the model.
 
 ```sh
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input input/snapshot.json

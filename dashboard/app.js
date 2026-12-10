@@ -1,473 +1,345 @@
 // The radar's page. Every byte it shows comes from window.RADAR, which main.ts writes from the sealed
-// snapshot beside dashboard/. No network, no framework, no fetch.
-//
-// The page recomputes each row's implied value with the same arithmetic main.ts used and prints the
-// derivation in the drawer, so the model's claim and the board's numbers are visibly the same code.
-// It also prints the interval and the out-of-sample hit rate the interval was measured against: a
-// single number with no error bar is the thing this page exists to replace.
+// snapshot beside dashboard/. No network, no framework, no fetch. Views are chosen by the query string
+// (?view=board|model|detail), so one link is one screenshot with no clicks.
 (function () {
   'use strict';
 
   var D = window.RADAR;
-  var app = {
-    q: '',
-    category: 'all',
-    scope: 'all',
-    minValue: 0,
-    sort: 'rank',
-    dir: 1,
-    open: null
+  var ROWS = D.rows || [];
+  var LIVE = D.live || [];
+  var CATS = D.categories || [];
+  var PEERS = D.peers || [];
+  var WATCH = {};
+  (D.watchlist_slugs || []).forEach(function (s) { WATCH[s] = true; });
+  var M = D.model;
+
+  var P = new URLSearchParams(window.location.search);
+  var state = {
+    view: P.get('view') || 'board',
+    status: P.get('status') || 'pre',
+    category: P.get('category') || 'all',
+    q: P.get('q') || '',
+    sort: P.get('sort') || 'rank',
+    dir: P.get('dir') === '-1' ? -1 : 1,
+    slug: P.get('slug') || ''
   };
 
-  var CAT = D.categories || [];
-  var PEERS = D.peers || [];
-  var WATCH = new Set(D.watchlist_slugs || []);
-  var FIELD = D.field_median;
-  var usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
-
   function money(n) {
-    if (n === null || n === undefined || !isFinite(n)) return 'n/a';
-    if (Math.abs(n) >= 1e12) return '$' + (n / 1e12).toFixed(2) + 'T';
-    if (Math.abs(n) >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B';
-    if (Math.abs(n) >= 1e6) return '$' + (n / 1e6).toFixed(1) + 'M';
-    if (Math.abs(n) >= 1e3) return '$' + Math.round(n / 1e3) + 'K';
-    return usd.format(n);
+    if (n === null || n === undefined || !isFinite(n)) return '—';
+    var a = Math.abs(n);
+    if (a >= 1e12) return '$' + (n / 1e12).toFixed(2) + 'T';
+    if (a >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B';
+    if (a >= 1e6) return '$' + (n / 1e6).toFixed(1) + 'M';
+    if (a >= 1e3) return '$' + Math.round(n / 1e3) + 'K';
+    return '$' + n.toFixed(0);
   }
-
-  function pct(n) {
-    if (n === null || n === undefined || !isFinite(n)) return 'n/a';
+  function mult(n) {
+    if (n === null || n === undefined || !isFinite(n)) return '—';
+    if (n >= 1) return n.toFixed(2) + '×';
+    if (n >= 0.01) return n.toFixed(3) + '×';
+    return n.toFixed(4) + '×';
+  }
+  function growth(n) {
+    if (n === null || n === undefined || !isFinite(n)) return '—';
     return (n > 0 ? '+' : '') + n.toFixed(2) + '%';
   }
-
-  function mult(n) {
-    if (n === null || n === undefined || !isFinite(n)) return 'n/a';
-    if (n >= 1000) return Math.round(n) + '×';
-    if (n >= 10) return n.toFixed(1) + '×';
-    return n.toFixed(3) + '×';
-  }
-
   function age(days) {
-    if (days === null || days === undefined) return 'unknown';
-    if (days >= 365) return (days / 365).toFixed(1) + 'y';
-    return Math.max(0, Math.round(days)) + 'd';
+    if (days === null || days === undefined) return '—';
+    if (days < 90) return days + 'd';
+    if (days < 365) return (days / 30.4).toFixed(0) + 'mo';
+    return (days / 365).toFixed(1) + 'y';
   }
-
-  function basisFor(category) {
-    var key = category === null || category === undefined ? 'Uncategorised' : category;
-    for (var i = 0; i < CAT.length; i++) if (CAT[i].category === key) return CAT[i];
+  function farm(s) {
+    var a = s.split(' Cost: ');
+    var b = (a[1] || '').split(' Time: ');
+    return { action: a[0], cost: (b[0] || '').replace(/\.$/, ''), time: (b[1] || '').replace(/\.$/, '') };
+  }
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; });
+  }
+  function qs(obj) {
+    var p = new URLSearchParams();
+    Object.keys(obj).forEach(function (k) { if (obj[k] !== '' && obj[k] !== 'all' && obj[k] !== null) p.set(k, obj[k]); });
+    var s = p.toString();
+    return s ? '?' + s : '?view=board';
+  }
+  function basis(cat) {
+    for (var i = 0; i < CATS.length; i++) if (CATS[i].category === cat) return CATS[i];
     return null;
   }
-
-  // The size curve: what a protocol of a given TVL is worth, fitted on the priced field.
   function atSize(tvl) {
     var S = D.size_curve;
     return S.intercept + S.slope * (Math.log(tvl) - S.median_log_tvl);
   }
+  function band(row) { return money(row.implied_p10_usd) + ' – ' + money(row.implied_p90_usd); }
 
-  // The model, exactly as lib/model.ts runs it: the category's own median, weighted by how many peers
-  // it has, and the size curve carrying the rest.
-  function derive(row) {
-    var b = basisFor(row.category);
-    var w = b === null ? 0 : b.weight;
-    var centre = b === null ? atSize(row.tvl_usd) : w * b.peer_median + (1 - w) * atSize(row.tvl_usd);
-    var sigma = b === null ? D.sigma : b.sigma;
-    var peers = b === null ? 0 : b.peers;
-    var growth = Math.min(D.model.growth_cap, Math.max(D.model.growth_floor, row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d));
-    var growthMult = 1 + (growth / 100) * D.model.growth_weight;
-    var ageDays = row.age_days === null || row.age_days === undefined ? D.model.unknown_age_days : row.age_days;
-    var maturity = D.model.maturity_floor + (Math.min(Math.max(ageDays, 0), D.model.maturity_days) / D.model.maturity_days) * D.model.maturity_range;
-    var scale = growthMult * maturity;
-    var lo = Math.exp(centre - D.model.z80 * sigma);
-    var hi = Math.exp(centre + D.model.z80 * sigma);
-    var mult = Math.min(D.model.max_multiple, Math.max(D.model.min_multiple, Math.exp(centre)));
-    return {
-      multiple: mult,
-      centre: centre,
-      sigma: sigma,
-      peers: peers,
-      weight: w,
-      growth: growth,
-      growthMult: growthMult,
-      maturity: maturity,
-      implied: Math.max(1, Math.round(row.tvl_usd * mult * scale)),
-      p10: Math.max(1, Math.round(row.tvl_usd * Math.min(Math.exp(centre - D.model.z80 * sigma), mult) * scale)),
-      p90: Math.max(1, Math.round(row.tvl_usd * Math.max(Math.exp(centre + D.model.z80 * sigma), mult) * scale)),
-      lo: lo,
-      hi: hi
-    };
+  var MAXMULT = Math.max.apply(null, LIVE.map(function (r) { return r.multiple; }).concat([0.01]));
+  var MAXLOG = Math.log(Math.max.apply(null, ROWS.map(function (r) { return r.implied_value_usd; })));
+  var MINLOG = Math.log(Math.min.apply(null, ROWS.map(function (r) { return r.implied_value_usd; })));
+  var PEAK = Math.max.apply(null, ROWS.map(function (r) { return r.implied_value_usd; }));
+  function barPct(v) { return 8 + 92 * Math.pow(v / PEAK, 0.42); }
+
+  function header() {
+    document.getElementById('meta').innerHTML =
+      'Snapshot <b>' + D.as_of + '</b> · DefiLlama · <b>' + D.priced_count + '</b> priced peers · model <b>' + esc(D.model_version) + '</b>';
+    var on = state.view === 'model' ? 'model' : (state.view === 'board' && state.status === 'live') ? 'live' : 'board';
+    Array.prototype.forEach.call(document.querySelectorAll('.tabs a'), function (a) {
+      if (a.getAttribute('data-nav') === on) a.setAttribute('data-on', '1');
+    });
   }
 
-  function el(tag, attrs) {
-    var node = document.createElement(tag);
-    if (attrs) {
-      for (var k in attrs) {
-        var v = attrs[k];
-        if (v === null || v === undefined) continue;
-        if (k === 'class') node.className = v;
-        else if (k === 'text') node.textContent = v;
-        else if (k.slice(0, 2) === 'on') node.addEventListener(k.slice(2), v);
-        else node.setAttribute(k, v);
+  /* ---- the value landscape: every row's implied value on a log scale, watchlist picked out ---- */
+  function landscape() {
+    var W = 1360, H = 84, n = ROWS.length, bw = W / n;
+    var parts = [];
+    for (var i = 0; i < n; i++) {
+      var r = ROWS[i];
+      var h = 8 + 68 * (Math.log(r.implied_value_usd) - MINLOG) / (MAXLOG - MINLOG);
+      var w = WATCH[r.slug] ? '#f2c14e' : '#2d8f83';
+      parts.push('<rect x="' + (i * bw).toFixed(2) + '" y="' + (H - h).toFixed(1) + '" width="' + Math.max(1.4, bw - 0.9).toFixed(2) +
+        '" height="' + h.toFixed(1) + '" fill="' + w + '" opacity="' + (WATCH[r.slug] ? '1' : '.92') + '"/>');
+    }
+    parts.push('<line x1="0" y1="83.5" x2="' + W + '" y2="83.5" stroke="#2b3a3e"/>');
+    return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" aria-label="implied launch value by rank, log scale">' +
+      parts.join('') + '</svg>';
+  }
+
+  /* ---- board ---- */
+  function board() {
+    var live = state.status === 'live';
+    var counts = { pre: ROWS.length, live: LIVE.length, all: ROWS.length + LIVE.length };
+    var rows = live ? LIVE.slice() : ROWS.slice();
+
+    if (!live) {
+      if (state.category !== 'all') rows = rows.filter(function (r) { return (r.category || 'Uncategorised') === state.category; });
+      if (state.q) {
+        var q = state.q.toLowerCase();
+        rows = rows.filter(function (r) {
+          return (r.name + ' ' + (r.category || '') + ' ' + (r.chains || []).join(' ') + ' ' + r.slug).toLowerCase().indexOf(q) >= 0;
+        });
       }
+      var key = state.sort;
+      rows.sort(function (a, b) {
+        var x = a[key], y = b[key];
+        if (typeof x === 'string') return x < y ? -1 : x > y ? 1 : 0;
+        return (x || 0) - (y || 0);
+      });
+      // rank and age read ascending; every value reads biggest first
+      if (key !== 'rank' && key !== 'age_days') rows.reverse();
     }
-    for (var i = 2; i < arguments.length; i++) {
-      var c = arguments[i];
-      if (c === null || c === undefined) continue;
-      if (Array.isArray(c)) c.forEach(function (x) { if (x) node.appendChild(x); });
-      else if (typeof c === 'string') node.appendChild(document.createTextNode(c));
-      else node.appendChild(c);
+
+    var catOpts = '<option value="all">All ' + CATS.length + ' categories</option>' +
+      CATS.slice().sort(function (a, b) { return a.category < b.category ? -1 : 1; }).map(function (c) {
+        return '<option value="' + esc(c.category) + '"' + (state.category === c.category ? ' selected' : '') + '>' + esc(c.category) + ' · ' + c.peers + '</option>';
+      }).join('');
+    var sortOpts = [['rank', 'Rank'], ['implied_value_usd', 'Implied value'], ['tvl_usd', 'TVL'], ['change_7d', '7d growth'], ['age_days', 'Age']]
+      .map(function (o) { return '<option value="' + o[0] + '"' + (state.sort === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('');
+
+    var head = live
+      ? '<tr><th>#</th><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Market cap / TVL</th></tr>'
+      : '<tr><th>#</th><th>Protocol</th><th class="num">TVL</th><th class="num">7d</th><th class="num">Age</th><th class="num">Implied launch value</th><th class="num">80% band</th><th>Status</th></tr>';
+
+    var body = rows.map(function (r, i) {
+      if (live) {
+        return '<tr><td class="rank">' + (i + 1) + '</td>' +
+          '<td class="who"><b>' + esc(r.name) + '</b><span>' + esc(r.slug) + '</span></td>' +
+          '<td><span class="band">' + esc(r.category || 'Uncategorised') + '</span></td>' +
+          '<td class="num">' + money(r.tvl_usd) + '</td>' +
+          '<td class="num">' + money(r.mcap_usd) + '</td>' +
+          '<td><div class="val"><span class="bar"><i style="width:' + Math.min(100, 8 + r.multiple / MAXMULT * 92).toFixed(1) + '%"></i></span><b>' + mult(r.multiple) + '</b></div></td></tr>';
+      }
+      return '<tr><td class="rank">' + r.rank + '<i>' + r.rank_p10 + '–' + r.rank_p90 + '</i></td>' +
+        '<td class="who"><b>' + esc(r.name) + '</b><span>' + (WATCH[r.slug] ? '<i class="dot w"></i>' : '') + esc(r.category || 'Uncategorised') +
+        ' · ' + esc((r.chains || []).slice(0, 3).join(', ')) + '</span></td>' +
+        '<td class="num">' + money(r.tvl_usd) + '</td>' +
+        '<td class="num ' + (r.change_7d >= 0 ? 'up' : 'down') + '">' + growth(r.change_7d) + '</td>' +
+        '<td class="num">' + age(r.age_days) + '</td>' +
+        '<td><div class="val"><span class="bar"><i style="width:' + barPct(r.implied_value_usd).toFixed(1) + '%"></i></span><b>' + money(r.implied_value_usd) + '</b></div></td>' +
+        '<td class="num band">' + band(r) + '</td>' +
+        '<td>' + (WATCH[r.slug] ? '<span class="watch">watchlist</span>' : '<span class="no">below floor</span>') + '</td></tr>';
+    }).join('');
+
+    var html = '';
+    if (!live) {
+      html += '<section class="hero"><div>' +
+        '<h1>198 pre-token protocols,<br>priced by what the field <em>pays</em></h1>' +
+        '<p class="dek">Every protocol on the snapshot&rsquo;s watchlist, then every pre-token protocol below its $50M floor, ranked by an implied launch value read off the ' + D.priced_count + ' priced protocols in the same snapshot — with the band it is honest to put around it, and a farm plan for each.</p>' +
+        '</div><dl class="kpis">' +
+        '<div class="kpi"><dt>Watchlist covered</dt><dd>' + D.watchlist_size + ' <small>/ ' + D.watchlist_size + '</small></dd><span>the floor, never the ceiling</span></div>' +
+        '<div class="kpi"><dt>Pre-token rows scored</dt><dd>' + D.board_size + '</dd><span>' + D.early_size + ' below the $' + (D.floor_usd / 1e6) + 'M floor</span></div>' +
+        '<div class="kpi"><dt>Median multiple</dt><dd>' + mult(D.field_median) + '</dd><span>market cap / TVL, priced field</span></div>' +
+        '<div class="kpi"><dt>80% band hit rate</dt><dd>' + Math.round(D.coverage.hits / D.coverage.rows * 100) + '<small>%</small></dd><span>held-out peers, ' + D.coverage.rows + ' tested</span></div>' +
+        '</dl></section>' +
+        '<section class="strip">' + landscape() +
+        '<div class="cap"><span>implied launch value by rank · log scale · ' + money(Math.exp(MINLOG)) + ' to ' + money(Math.exp(MAXLOG)) + '</span>' +
+        '<span class="legend"><i style="background:#f2c14e"></i>on the watchlist<i style="background:#2d8f83"></i>early, below the floor</span></div></section>';
+    } else {
+      html += '<section class="hero"><div>' +
+        '<h1>Tokens that already trade,<br>and the multiple the field gives them</h1>' +
+        '<p class="dek">The board ranks what has no token. This is the other side of that ledger: the protocols in the same snapshot whose token trades, each with its market cap over TVL. That measured multiple is the only source of every number on the board.</p>' +
+        '</div><dl class="kpis">' +
+        '<div class="kpi"><dt>Live-token protocols</dt><dd>' + LIVE.length + '</dd><span>set aside from the board</span></div>' +
+        '<div class="kpi"><dt>Priced peers used</dt><dd>' + D.priced_count + '</dd><span>fitted on market cap / TVL</span></div>' +
+        '<div class="kpi"><dt>Median multiple</dt><dd>' + mult(D.field_median) + '</dd><span>the field, before the model</span></div>' +
+        '<div class="kpi"><dt>Size curve slope</dt><dd>' + D.size_curve.slope.toFixed(2) + '</dd><span>log multiple per log TVL</span></div>' +
+        '</dl></section>';
     }
-    return node;
-  }
 
-  function stamp() {
-    var box = document.getElementById('stamp');
-    [
-      ['snapshot', D.as_of],
-      ['rows', String(D.board_size)],
-      ['priced peers', String(D.priced_count)],
-      ['field median', mult(FIELD)],
-      ['model', D.model_version]
-    ].forEach(function (p) {
-      box.appendChild(el('div', null, el('dt', { text: p[0] }), el('dd', { text: p[1] })));
-    });
-  }
+    html += '<section class="controls">' +
+      '<label class="field"><span>Find</span><input id="q" value="' + esc(state.q) + '" placeholder="protocol, category or chain"' + (live ? ' disabled' : '') + '></label>' +
+      '<select id="category"' + (live ? ' disabled' : '') + '>' + catOpts + '</select>' +
+      '<nav class="seg" aria-label="Token status">' +
+      '<a href="' + qs({ view: 'board' }) + '" data-on="' + (!live ? 1 : 0) + '">Pre-token <b>' + counts.pre + '</b></a>' +
+      '<a href="' + qs({ view: 'board', status: 'live' }) + '" data-on="' + (live ? 1 : 0) + '">Live token <b>' + counts.live + '</b></a>' +
+      '</nav>' +
+      (live ? '' : '<select id="sort" aria-label="Sort">' + sortOpts + '</select>') +
+      '<span class="count"><b>' + rows.length + '</b> rows shown · sorted by <b>' + (live ? 'market cap / TVL' : state.sort.replace(/_/g, ' ')) + '</b></span>' +
+      '</section>' +
+      '<div class="table-wrap"><table><thead>' + head + '</thead><tbody>' + body + '</tbody></table></div>' +
+      (live ? '<p class="foot">A live token\'s multiple is its market cap over its TVL in the same sealed snapshot, never a price target. The board fits its size curve and its category medians on these rows, then reads every pre-token protocol through that fit — which is why the two views share a palette and a number, and not a guess.</p>' : '');
 
-  // The comparison panel: every model asked to price the same held-out peers. This is the panel that
-  // decides whether the board's arithmetic is better than a constant, and it is printed before the board.
-  // The comparison panel: every model asked to price the same held-out peers. This is the panel that
-  // decides whether the board's arithmetic is better than a constant, and it is printed before the board.
-  // The blend's edge over the size curve alone is reported even though it is small: a dashboard that
-  // claims only wins is not measuring anything.
-  function calibration() {
-    var V = D.validation;
-    var winner = V.models[V.models.length - 1];
-    var vsCat = V.vs_category;
-    var vsSize = V.vs_size;
-    document.getElementById('calib-headline').textContent = winner.mae_log.toFixed(2);
-    document.getElementById('calib-sub').textContent =
-      'log units, held out · ' + vsCat.delta_log.toFixed(2) + ' better than category-only (90% ' + vsCat.lo.toFixed(2) + '–' + vsCat.hi.toFixed(2) + ')';
-    document.getElementById('calib-body').textContent =
-      'Each of the ' + V.rows + ' priced protocols in a category of three or more is priced by five models fitted without it: ' +
-      'a constant 1x, the field median, the size curve alone, the category median alone, and this board\'s blend. ' +
-      'Absolute error is on log(market cap / TVL), so 0.69 is a factor of two. The blend beats the category median it replaced on ' +
-      Math.round(vsCat.share * 100) + ' of every 100 held-out peers, and the size curve it replaced by ' + Math.round(vsSize.share * 100) +
-      ': the category adds ' + vsSize.delta_log.toFixed(2) + ' log units on top of size, against a 90% interval that reaches ' + vsSize.lo.toFixed(2) +
-      ', so the honest reading is that size does nearly all the work and the category corrects it.';
-    var box = document.getElementById('model-table');
-    var best = Math.min.apply(null, V.models.map(function (m) { return m.mae_log; }));
-    V.models.forEach(function (m) {
-      var cell = el('div', { class: 'model-cell' + (m.mae_log === best ? ' win' : '') },
-        el('b', { text: m.title }),
-        el('span', { class: 'mae', text: m.mae_log.toFixed(3) + ' MAE' }),
-        el('span', { text: 'median ' + m.median_log.toFixed(2) }),
-        el('span', { text: 'within 2×: ' + Math.round(m.within_2x * 100) + '%' }),
-        el('span', { text: 'within 4×: ' + Math.round(m.within_4x * 100) + '%' })
-      );
-      cell.appendChild(el('i', { style: 'width:' + Math.round((m.mae_log / V.models[0].mae_log) * 100) + '%' }));
-      box.appendChild(cell);
-    });
-    var S = D.size_curve;
-    box.appendChild(el('div', { class: 'size-note' },
-      'size curve: log multiple = ' + S.intercept.toFixed(2) + (S.slope < 0 ? ' − ' : ' + ') + Math.abs(S.slope).toFixed(3) + ' × (log TVL − ' + S.median_log_tvl.toFixed(2) + ')',
-      el('span', { text: '90% slope ' + S.lo.toFixed(2) + ' to ' + S.hi.toFixed(2) + ' · R² ' + S.r2.toFixed(2) + ' on ' + S.rows + ' priced peers · Spearman −0.44 with log multiple' })
-    ));
-  }
-
-  function method() {
-    var S = D.size_curve;
-    document.getElementById('method-body').textContent =
-      'A protocol with no token has no market cap, so its launch value is read off the ' + D.priced_count +
-      ' protocols in the ' + D.as_of + ' snapshot that do: each a market cap over its TVL. Two patterns are measured from them. ' +
-      'Size: across ' + S.rows + ' priced peers, log market cap over TVL falls ' + Math.abs(S.slope).toFixed(2) +
-      ' per log of TVL (R² ' + S.r2.toFixed(2) + '), so a $2B vault is worth a fraction of a $20M one. ' +
-      'Category: within a category the median multiple is still information, so it is weighted by how many peers the category has against the size curve. ' +
-      'Everything is in log space, because the multiple runs from 0.004× to 30× here. The watchlist is a floor, never a ceiling: ' +
-      D.early_size + ' rows rank protocols below it.';
-    document.getElementById('formula').textContent =
-      'logR      = ln(mcap / tvl)                          over ' + D.priced_count + ' priced peers\n' +
-      'size(t)   = ' + S.intercept.toFixed(3) + (S.slope < 0 ? ' − ' : ' + ') + Math.abs(S.slope).toFixed(3) + ' × (ln t − ' + S.median_log_tvl.toFixed(3) + ')    fitted by OLS, 90% slope ' + S.lo.toFixed(2) + '…' + S.hi.toFixed(2) + '\n' +
-      'w         = n / (n + ' + D.model.size_shrink + ')                    n = the category\'s priced peers\n' +
-      'centre    = w × median(logR | category) + (1 − w) × size(tvl)      t = this row\'s TVL\n' +
-      'sigma     = sd(logR − centre)                     within categories of 3+ = ' + D.sigma.toFixed(3) + '\n' +
-      'sigmaEff  = sigma × sqrt(1 + 1/(n + 2))\n' +
-      'multiple  = clamp(exp(centre), ' + D.model.min_multiple + ', ' + D.model.max_multiple + ')\n' +
-      'p10, p90  = exp(centre ∓ ' + D.model.z80 + ' × sigmaEff)\n' +
-      'growth    = 1 + clamp(change_7d, ' + D.model.growth_floor + ', ' + D.model.growth_cap + ')/100 × ' + D.model.growth_weight + '\n' +
-      'maturity  = ' + D.model.maturity_floor + ' + min(age_days, ' + D.model.maturity_days + ')/' + D.model.maturity_days + ' × ' + D.model.maturity_range + '\n' +
-      'implied   = round(tvl × multiple × growth × maturity)\n' +
-      'payoff    = capital × multiple × growth × maturity   (capital is deposited, not spent)\n' +
-      'breakeven = gas / (capital × growth × maturity)      the multiple at which the launch repays gas';
-    var basis = document.getElementById('basis');
-    CAT.forEach(function (c) {
-      basis.appendChild(el('div', { class: 'basis-cell' },
-        el('b', { text: c.category }),
-        el('span', null, c.peers + ' priced peer' + (c.peers === 1 ? '' : 's') + ' · median ' + (c.median === null ? 'n/a' : mult(c.median)) + ' · weight ' + c.weight.toFixed(2)),
-        el('span', null, 'priced at ', el('em', { text: mult(c.used) }), ' · band ' + mult(c.p10) + '–' + mult(c.p90)),
-        el('span', null, 'spread ', el('em', { text: mult(c.dispersion) }), ' · ' + Math.round(c.win_share * 100) + '% at 1× or better')
-      ));
-    });
-  }
-
-  function basisToggle() {
-    var btn = document.getElementById('basis-toggle');
-    var box = document.getElementById('basis');
-    btn.textContent = 'show the ' + CAT.length + ' category multiples';
-    btn.addEventListener('click', function () {
-      var open = box.hidden;
-      box.hidden = !open;
-      btn.setAttribute('aria-expanded', String(open));
-      btn.textContent = (open ? 'hide' : 'show') + ' the ' + CAT.length + ' category multiples';
-    });
-  }
-
-  function filters() {
-    var select = document.getElementById('category');
-    select.appendChild(el('option', { value: 'all', text: 'All categories' }));
-    var seen = {};
-    D.rows.forEach(function (r) {
-      var c = r.category || 'Uncategorised';
-      if (seen[c]) return;
-      seen[c] = true;
-      select.appendChild(el('option', { value: c, text: c }));
-    });
-    select.addEventListener('change', function () { app.category = select.value; toHash(); draw(); });
-    var q = document.getElementById('q');
-    q.addEventListener('input', function () { app.q = q.value; toHash(); draw(); });
-    document.getElementById('scope').addEventListener('change', function (e) { app.scope = e.target.value; toHash(); draw(); });
-    document.getElementById('minvalue').addEventListener('change', function (e) { app.minValue = Number(e.target.value); toHash(); draw(); });
-    Array.prototype.forEach.call(document.querySelectorAll('[data-sort]'), function (btn) {
-      btn.addEventListener('click', function () {
-        var key = btn.getAttribute('data-sort');
-        if (app.sort === key) app.dir = -app.dir;
-        else { app.sort = key; app.dir = 1; }
-        toHash();
-        draw();
+    document.getElementById('app').innerHTML = html;
+    var qi = document.getElementById('q');
+    if (qi) qi.addEventListener('input', function () { go({ q: qi.value }); });
+    var cs = document.getElementById('category');
+    if (cs) cs.addEventListener('change', function () { go({ category: cs.value }); });
+    var ss = document.getElementById('sort');
+    if (ss) ss.addEventListener('change', function () { go({ sort: ss.value }); });
+    if (!live) document.querySelectorAll('tbody tr').forEach(function (tr, i) {
+      var r = rows[i];
+      if (!r) return;
+      tr.style.cursor = 'pointer';
+      tr.addEventListener('click', function () {
+        window.location.href = qs({ view: 'detail', slug: r.slug });
       });
     });
   }
 
-  function selected() {
-    var q = app.q.trim().toLowerCase();
-    return D.rows.filter(function (r) {
-      if (app.scope === 'watchlist' && !WATCH.has(r.slug)) return false;
-      if (app.scope === 'early' && WATCH.has(r.slug)) return false;
-      if (app.minValue > 0 && r.implied_value_usd < app.minValue) return false;
-      if (app.category !== 'all' && (r.category || 'Uncategorised') !== app.category) return false;
-      if (!q) return true;
-      return (r.name + ' ' + r.slug + ' ' + (r.category || '') + ' ' + r.chains.join(' ')).toLowerCase().indexOf(q) >= 0;
-    });
+  function go(patch) {
+    var next = { view: state.view, status: state.status, category: state.category, q: state.q, sort: state.sort, slug: state.slug };
+    Object.keys(patch).forEach(function (k) { next[k] = patch[k]; });
+    window.location.href = qs(next);
   }
 
-  function order(list) {
-    var key = app.sort;
-    return list.slice().sort(function (a, b) {
-      var av, bv;
-      if (key === 'name') { av = a.name.toLowerCase(); bv = b.name.toLowerCase(); }
-      else if (key === 'category') { av = (a.category || '').toLowerCase(); bv = (b.category || '').toLowerCase(); }
-      else if (key === 'tvl') { av = a.tvl_usd; bv = b.tvl_usd; }
-      else if (key === 'change') { av = a.change_7d === null ? -Infinity : a.change_7d; bv = b.change_7d === null ? -Infinity : b.change_7d; }
-      else if (key === 'age') { av = a.age_days === null ? Infinity : a.age_days; bv = b.age_days === null ? Infinity : b.age_days; }
-      else if (key === 'multiple') { av = a.multiple; bv = b.multiple; }
-      else if (key === 'spread') { av = a.implied_p90_usd / a.implied_p10_usd; bv = b.implied_p90_usd / b.implied_p10_usd; }
-      else if (key === 'odds') { av = a.economics.win_share; bv = b.economics.win_share; }
-      else if (key === 'implied') { av = a.implied_value_usd; bv = b.implied_value_usd; }
-      else if (key === 'rankband') { av = a.rank_p90 - a.rank_p10; bv = b.rank_p90 - b.rank_p10; }
-      else { av = a.rank; bv = b.rank; }
-      if (av < bv) return -app.dir;
-      if (av > bv) return app.dir;
-      return a.rank - b.rank;
-    });
-  }
+  /* ---- detail ---- */
+  function detail() {
+    var r = null;
+    for (var i = 0; i < ROWS.length; i++) if (ROWS[i].slug === state.slug) r = ROWS[i];
+    if (!r) { window.location.href = qs({ view: 'board' }); return; }
+    var b = basis(r.category) || { peers: 0, weight: 0, used: r.multiple, sigma: D.sigma, dispersion: 1, win_share: 0 };
+    var e = r.economics;
+    var lo = Math.log(r.implied_p10_usd), hi = Math.log(r.implied_p90_usd), mid = Math.log(r.implied_value_usd);
+    var span = hi - lo || 1;
+    var px = function (v) { return 20 + 960 * (Math.log(v) - lo) / span; };
+    var ticks = [r.implied_p10_usd, r.implied_p90_usd];
+    var bandSvg = '<svg viewBox="0 0 1000 56" preserveAspectRatio="none">' +
+      '<rect x="' + px(r.implied_p10_usd).toFixed(1) + '" y="20" width="' + (px(r.implied_p90_usd) - px(r.implied_p10_usd)).toFixed(1) + '" height="10" fill="#173b38"/>' +
+      '<rect x="' + px(r.implied_p10_usd).toFixed(1) + '" y="24" width="' + (px(r.implied_value_usd) - px(r.implied_p10_usd)).toFixed(1) + '" height="2" fill="#5eead4" opacity=".55"/>' +
+      '<line x1="' + px(r.implied_value_usd).toFixed(1) + '" y1="12" x2="' + px(r.implied_value_usd).toFixed(1) + '" y2="38" stroke="#5eead4" stroke-width="2"/>' +
+      ticks.map(function (v, k) {
+        var x = px(v);
+        return '<line x1="' + x.toFixed(1) + '" y1="' + (k === 1 ? 40 : 34) + '" x2="' + x.toFixed(1) + '" y2="44" stroke="#2b3a3e"/>';
+      }).join('') +
+      '</svg>' +
+      '<div class="axis">' +
+      '<span style="left:' + (px(r.implied_p10_usd) / 10).toFixed(1) + '%">p10 ' + money(r.implied_p10_usd) + '</span>' +
+      '<span style="left:' + (px(r.implied_value_usd) / 10).toFixed(1) + '%;color:#5eead4">median ' + money(r.implied_value_usd) + '</span>' +
+      '<span style="left:' + (px(r.implied_p90_usd) / 10).toFixed(1) + '%">p90 ' + money(r.implied_p90_usd) + '</span></div>';
 
-  function bandCell(row) {
-    var wide = row.implied_p90_usd / Math.max(row.implied_p10_usd, 1);
-    return el('td', { class: 'num band' + (wide >= 100 ? ' wide' : '') },
-      el('span', { class: 'lo', text: money(row.implied_p10_usd) }),
-      el('span', { class: 'sep', text: ' – ' }),
-      el('span', { class: 'hi', text: money(row.implied_p90_usd) })
-    );
-  }
-
-  function draw() {
-    var list = order(selected());
-    var body = document.getElementById('rows');
-    body.textContent = '';
-    document.getElementById('count').textContent = list.length + ' of ' + D.rows.length + ' rows shown · sorted by ' + app.sort + (app.dir < 0 ? ' descending' : ' ascending');
-    Array.prototype.forEach.call(document.querySelectorAll('[data-sort]'), function (b) {
-      b.parentNode.className = b.parentNode.className.replace(' on', '');
-      if (b.getAttribute('data-sort') === app.sort) b.parentNode.className += ' on';
-    });
-    if (list.length === 0) {
-      body.appendChild(el('tr', null, el('td', { colspan: '9', class: 'mono', text: 'No row matches these filters.' })));
-      return;
+    var peers = PEERS.filter(function (p) { return p.category === r.category && p.slug !== r.slug; });
+    var sameCat = peers.length > 0;
+    if (!sameCat) {
+      peers = PEERS.filter(function (p) { return p.slug !== r.slug; })
+        .sort(function (a, b2) { return Math.abs(Math.log(a.tvl_usd / r.tvl_usd)) - Math.abs(Math.log(b2.tvl_usd / r.tvl_usd)); });
     }
-    var frag = document.createDocumentFragment();
-    list.forEach(function (r) {
-      var d = derive(r);
-      var span = r.rank_p90 - r.rank_p10;
-      var tr = el('tr', { tabindex: '0', onclick: function () { open(r.slug); }, onkeydown: function (e) { if (e.key === 'Enter') open(r.slug); } },
-        el('td', { class: 'num rank' }, String(r.rank),
-          el('small', { class: 'rankband', text: (span >= 2 ? '±' + Math.round(span / 2) : '±0') })),
-        el('td', { class: 'name' }, r.name, el('small', { text: r.slug })),
-        el('td', null, el('span', { class: 'tag' + (WATCH.has(r.slug) ? ' wl' : ''), text: r.category || 'uncategorised' })),
-        el('td', { class: 'num mono', text: money(r.tvl_usd) }),
-        el('td', { class: 'num' }, el('span', { class: 'tag ' + (r.change_7d === null ? '' : r.change_7d >= 0 ? 'up' : 'down'), text: r.change_7d === null ? 'n/a' : pct(r.change_7d) })),
-        el('td', { class: 'num mono', text: age(r.age_days) }),
-        el('td', { class: 'num' }, el('span', { class: 'tag' + (d.peers < 3 ? ' thin' : ''), text: mult(d.multiple) + ' · ' + d.peers })),
-        el('td', { class: 'num' }, el('span', { class: 'tag odds' + (r.economics.win_share === 0 ? ' zero' : '') + (r.economics.win_share >= 0.5 ? ' good' : '') + (d.peers < 3 ? ' thin' : ''), title: r.economics.win_share + '× draws on ' + d.peers + ' priced peer' + (d.peers === 1 ? '' : 's'), text: Math.round(r.economics.win_share * 100) + '%' })),
-        el('td', { class: 'num value' }, el('div', { class: 'val', text: money(r.implied_value_usd) }), bandCell(r))
-      );
-      frag.appendChild(tr);
-    });
-    body.appendChild(frag);
+    peers = peers.sort(function (a, b2) { return b2.tvl_usd - a.tvl_usd; }).slice(0, 5);
+
+    var html = '<section class="detail">' +
+      '<a class="back" href="' + qs({ view: 'board' }) + '">← all 198 pre-token rows</a>' +
+      '<div class="dhead"><div>' +
+      '<div class="eyebrow">' + esc(r.category || 'Uncategorised') + ' · ' + (WATCH[r.slug] ? '<i>on the watchlist</i>' : 'early, below the $' + (D.floor_usd / 1e6) + 'M floor') + ' · no token</div>' +
+      '<h1>' + esc(r.name) + '</h1>' +
+      '<div class="chips"><span class="chip">' + esc(r.slug) + '</span>' + (r.chains || []).slice(0, 6).map(function (c) { return '<span class="chip">' + esc(c) + '</span>'; }).join('') +
+      '<span class="chip tok">rank ' + r.rank + ' of ' + D.board_size + '</span></div>' +
+      '</div><div class="big"><div class="lab">Implied launch value</div><div class="v">' + money(r.implied_value_usd) + '</div>' +
+      '<div class="b">80% band ' + money(r.implied_p10_usd) + ' – ' + money(r.implied_p90_usd) + '</div></div></div>' +
+      '<div class="bandviz">' + bandSvg + '</div>' +
+      '<div class="cols"><div>' +
+      '<h3>How the number is built</h3><table class="deriv"><tbody>' +
+      '<tr><td class="k">TVL, snapshot</td><td class="v">' + money(r.tvl_usd) + '</td><td class="n">sealed DefiLlama read, ' + D.as_of + '</td></tr>' +
+      '<tr><td class="k">Category multiple</td><td class="v">' + mult(r.category_median_multiple) + '</td><td class="n">' + b.peers + ' priced peer' + (b.peers === 1 ? '' : 's') + ', weight ' + b.weight.toFixed(2) + '</td></tr>' +
+      '<tr><td class="k">Size curve at TVL</td><td class="v">' + mult(Math.exp(atSize(r.tvl_usd))) + '</td><td class="n">' + D.size_curve.slope.toFixed(2) + ' per log TVL, R² ' + D.size_curve.r2.toFixed(2) + '</td></tr>' +
+      '<tr><td class="k">Blended multiple</td><td class="v">' + mult(r.multiple) + '</td><td class="n">clamped to ' + M.min_multiple + '–' + M.max_multiple + '×</td></tr>' +
+      '<tr><td class="k">7d growth</td><td class="v">' + growth(r.change_7d) + ' → ' + r.growth_multiplier.toFixed(3) + '×</td><td class="n">half weight, capped ' + M.growth_floor + '% to ' + M.growth_cap + '%</td></tr>' +
+      '<tr><td class="k">Time without token</td><td class="v">' + age(r.age_days) + ' → ' + r.maturity_multiplier.toFixed(3) + '×</td><td class="n">listed ' + esc(r.listed_at) + ', matures over ' + M.maturity_days + ' days</td></tr>' +
+      '<tr><td class="k">Implied value</td><td class="v" style="color:#5eead4">' + money(r.implied_value_usd) + '</td><td class="n">TVL × multiple × growth × maturity</td></tr>' +
+      '</tbody></table>' +
+      '<p class="note">Farm economics: $' + e.capital_usd + ' deposited, ' + money(e.gas_usd) + ' of gas either way, ' + e.hold_days + ' days held. The median launch pays $' + e.payoff_median_usd.toFixed(2) +
+      ' (net $' + e.net_median_usd.toFixed(2) + ', ' + (e.roi_median * 100).toFixed(2) + '% ROI); break-even is ' + e.breakeven_multiple.toFixed(3) + '× and ' + Math.round(e.win_share * 100) + ' of every 100 priced peers in the category price at 1× or better.</p>' +
+      '</div><div>' +
+      '<h3>Farm it, step by step</h3><ol class="farm">' + r.farm_steps.slice(0, 6).map(function (raw) {
+        var s = farm(raw);
+        return '<li><p>' + esc(s.action) + '</p><div class="ct"><span>cost <b>' + esc(s.cost) + '</b></span><span>time <b>' + esc(s.time) + '</b></span></div></li>';
+      }).join('') + '</ol>' +
+      '</div></div>' +
+      '<div class="peers"><h3 style="margin:14px 0 0;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:#647a7d">' + (sameCat ? 'Priced peers in ' + esc(r.category || 'Uncategorised') : 'Priced peers nearest this row\'s size') + '</h3>' +
+      '<table><thead><tr><th>Protocol</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">MC / TVL</th><th class="num">size curve</th></tr></thead><tbody>' +
+      peers.map(function (p) {
+        return '<tr><td class="who"><b>' + esc(p.name) + '</b></td><td class="num">' + money(p.tvl_usd) + '</td><td class="num">' + money(p.mcap_usd) + '</td>' +
+          '<td class="num mults">' + mult(p.multiple) + '</td>' +
+          '<td class="num">' + mult(Math.exp(atSize(p.tvl_usd))) + '</td></tr>';
+      }).join('') +
+      '</tbody></table></div></section>';
+
+    document.getElementById('app').innerHTML = html;
   }
 
-  function peersOf(category) {
-    return PEERS.filter(function (p) { return (p.category || 'Uncategorised') === (category || 'Uncategorised'); })
-      .sort(function (a, b) { return b.tvl_usd - a.tvl_usd; })
-      .slice(0, 6);
+  /* ---- model ---- */
+  function model() {
+    var V = D.validation, best = Infinity;
+    V.models.forEach(function (m) { best = Math.min(best, m.mae_log); });
+    var S = D.size_curve;
+    var html = '<section class="page">' +
+      '<h2>One number, fitted on ' + D.priced_count + ' priced peers, tested on the ones it never saw</h2>' +
+      '<p class="lede">A protocol with no token has no market cap, so its launch value is read off the protocols that do. Two patterns are measured from the ' + D.as_of + ' snapshot: size, because a $2B vault is worth a fraction of a $20M one, and category, because a lending book and a meme coin do not price alike. Everything is in log space, because the multiple runs from 0.004× to 30×.</p>' +
+      '<div class="grid2"><div class="card"><h3>Five models, every one held out from its own fit</h3><div class="models">' +
+      V.models.map(function (m) {
+        var win = m.mae_log === best;
+        return '<div class="model' + (win ? ' win' : '') + '"><span class="t">' + esc(m.title) + '</span>' +
+          '<span class="mae">' + m.mae_log.toFixed(3) + '</span>' +
+          '<span class="track"><i style="width:' + Math.round(m.mae_log / V.models[0].mae_log * 100) + '%"></i></span>' +
+          '<span class="hits">' + Math.round(m.within_2x * 100) + '% / ' + Math.round(m.within_4x * 100) + '%</span></div>';
+      }).join('') +
+      '</div><p class="note">Mean absolute error in log(market cap / TVL) on ' + V.rows + ' priced protocols in a category of three or more, each priced by a model fitted without it. 0.69 is a factor of two. Right column: within 2× and within 4×.</p></div>' +
+      '<div class="card"><h3>The arithmetic, as the board runs it</h3><pre>' +
+      'logR      = ln(mcap / tvl)                over <b>' + D.priced_count + '</b> priced peers\n' +
+      'size(t)   = ' + S.intercept.toFixed(3) + ' ' + (S.slope < 0 ? '−' : '+') + ' ' + Math.abs(S.slope).toFixed(3) + ' × (ln t − ' + S.median_log_tvl.toFixed(2) + ')\n' +
+      'w         = n / (n + ' + M.size_shrink + ')              n = category priced peers\n' +
+      'centre    = w × median(logR | cat) + (1 − w) × size(tvl)\n' +
+      'sigmaEff  = sigma × √(1 + 1/(n + 2))\n' +
+      '            sigma held out = ' + D.sigma.toFixed(3) + '\n' +
+      'multiple  = clamp(exp(centre), ' + M.min_multiple + ', ' + M.max_multiple + ')\n' +
+      'growth    = 1 + clamp(7d, ' + M.growth_floor + ', ' + M.growth_cap + ')/100 × ' + M.growth_weight + '\n' +
+      'maturity  = ' + M.maturity_floor + ' + min(age, ' + M.maturity_days + ')/' + M.maturity_days + ' × ' + M.maturity_range + '\n' +
+      'implied   = tvl × multiple × growth × maturity\n' +
+      'band      = exp(centre ∓ ' + M.z80 + ' × sigmaEff)   → 80% band</pre>' +
+      '<p class="note">Size curve: ' + S.rows + ' priced peers, slope 90% interval ' + S.lo.toFixed(2) + ' to ' + S.hi.toFixed(2) + ', R² ' + S.r2.toFixed(2) +
+      '. The category adds ' + V.vs_size.delta_log.toFixed(2) + ' log units on top of size across held-out peers — size does most of the work, and the category corrects it.</p></div></div>' +
+      '<div class="card cats"><h3>The ' + CATS.length + ' category medians the blend weights by peer count</h3><div class="catgrid">' +
+      CATS.slice().sort(function (a, b) { return b.peers - a.peers || (a.category < b.category ? -1 : 1); }).map(function (c) {
+        return '<div class="cat"><span>' + esc(c.category) + '</span><b>' + mult(c.used) + '</b><i>' + c.peers + 'p</i></div>';
+      }).join('') + '</div></div>' +
+      '<div class="pills"><span class="pill"><b>' + D.watchlist_size + '/40</b> watchlist covered</span>' +
+      '<span class="pill"><b>' + D.board_size + '</b> pre-token rows</span>' +
+      '<span class="pill"><b>' + D.early_size + '</b> below the $' + (D.floor_usd / 1e6) + 'M floor</span>' +
+      '<span class="pill"><b>' + D.coverage.hits + '/' + D.coverage.rows + '</b> held-out peers inside the 80% band</span>' +
+      '<span class="pill"><b>' + LIVE.length + '</b> live-token protocols set aside</span></div>' +
+      '</section>';
+    document.getElementById('app').innerHTML = html;
   }
 
-  function open(slug) {
-    var row = null;
-    for (var i = 0; i < D.rows.length; i++) if (D.rows[i].slug === slug) { row = D.rows[i]; break; }
-    if (row === null) return;
-    app.open = slug;
-    toHash();
-    var d = derive(row);
-    var e = row.economics;
-    var close = el('button', { class: 'close', type: 'button', text: 'close', onclick: function () { hide(); } });
-    var peers = peersOf(row.category);
-    var inner = document.getElementById('drawer-inner');
-    inner.textContent = '';
-    inner.appendChild(el('div', { class: 'drawer-head' },
-      el('div', null,
-        el('h3', { text: row.name }),
-        el('div', { class: 'sub', text: row.slug + ' · ' + (row.category || 'uncategorised') + ' · ' + row.chains.join(', ') + (WATCH.has(row.slug) ? ' · on the watchlist' : ' · below the watchlist floor') })
-      ),
-      close
-    ));
-    inner.appendChild(el('dl', { class: 'readout' },
-      el('div', { class: 'hi' }, el('dt', { text: 'implied launch value' }), el('dd', { text: money(row.implied_value_usd) })),
-      el('div', { class: 'hi' }, el('dt', { text: '80% band' }), el('dd', { text: money(row.implied_p10_usd) + ' – ' + money(row.implied_p90_usd) })),
-      el('div', null, el('dt', { text: 'rank of ' + D.rows.length }), el('dd', { text: '#' + row.rank + ' (bootstrap ' + row.rank_p10 + '–' + row.rank_p90 + ')' })),
-      el('div', null, el('dt', { text: 'TVL' }), el('dd', { text: money(row.tvl_usd) })),
-      el('div', null, el('dt', { text: 'seven-day TVL' }), el('dd', { text: pct(row.change_7d) }))
-    ));
-    inner.appendChild(el('div', { class: 'derivation' }, el('b', { text: 'value derivation' }), '\n' +
-      'category median ' + mult(Math.exp(basisFor(row.category) ? basisFor(row.category).peer_median : 0)) + ' holds weight ' + d.weight.toFixed(2) + ' (' + d.peers + ' priced ' + (d.peers === 1 ? 'peer' : 'peers') + ' in ' + (row.category || 'its category') + ')\n' +
-      'size curve for ' + money(row.tvl_usd) + ' of TVL says ' + mult(Math.exp(atSize(row.tvl_usd))) + ', weight ' + (1 - d.weight).toFixed(2) + '\n' +
-      'blended multiple ' + mult(d.multiple) + '\n' +
-      money(row.tvl_usd) + ' TVL × ' + mult(d.multiple) + '\n' +
-      '× ' + d.growthMult.toFixed(3) + ' growth (' + pct(d.growth) + ' clamped)\n' +
-      '× ' + d.maturity.toFixed(3) + ' maturity (' + age(row.age_days) + ')\n' +
-      '= ' + money(d.implied) + '\n\n' +
-      'the multiple itself is uncertain: ' + mult(d.multiple) + ' has a measured σ of ' + d.sigma.toFixed(2) + ' log units,\n' +
-      'so the 80% band on the same arithmetic is ' + mult(d.lo) + '–' + mult(d.hi) + ', which is ' + money(d.p10) + '–' + money(d.p90) + ' on this TVL'));
-    inner.appendChild(el('div', { class: 'derivation' }, el('b', { text: 'what the position returns' }), '\n' +
-      'capital ' + money(e.capital_usd) + ', deposited and later withdrawn, not spent\n' +
-      'gas ' + money(e.gas_usd) + ' to enter and exit on ' + (row.chains[0] || 'its chain') + '\n' +
-      'payoff at the median multiple  ' + money(e.payoff_median_usd) + '   net ' + money(e.net_median_usd) + '   ROI ' + (e.roi_median * 100).toFixed(1) + '%\n' +
-      'payoff across the 80% band     ' + money(e.payoff_p10_usd) + ' – ' + money(e.payoff_p90_usd) + '   ROI low ' + (e.roi_p10 * 100).toFixed(1) + '%\n' +
-      'the launch must price at ' + e.breakeven_multiple.toFixed(3) + '× to repay the gas, and ' + Math.round(e.win_share * 100) + ' of every 100\n' +
-      'priced peers in this category price at 1× TVL or better, so the deposit is not free money:\n' +
-      'it is a lottery whose ticket is the gas and whose odds are the category\'s own record.'));
-    if (peers.length > 0) {
-      var pairs = el('div', { class: 'pairs' }, el('h4', { text: 'the peers this multiple comes from' }));
-      peers.forEach(function (p) {
-        pairs.appendChild(el('div', { class: 'pair' }, el('span', { text: p.name }), el('b', { text: mult(p.multiple) + ' · ' + money(p.tvl_usd) })));
-      });
-      inner.appendChild(pairs);
-    }
-    var list = el('ol', { class: 'steps' });
-    row.farm_steps.forEach(function (s) {
-      var parts = s.split(' Cost: ');
-      var rest = parts[1] || '';
-      var timeAt = rest.indexOf('. Time: ');
-      list.appendChild(el('li', null,
-        el('span', { class: 'act', text: parts[0] }),
-        el('span', { class: 'meta' }, el('b', { text: 'cost' }), ' ' + (timeAt >= 0 ? rest.slice(0, timeAt) : rest) + ' · ', el('b', { text: 'time' }), ' ' + (timeAt >= 0 ? rest.slice(timeAt + 8).replace(/\.$/, '') : 'n/a'))
-      ));
-    });
-    inner.appendChild(el('h4', { class: 'pairs' }, el('h4', { text: 'farm it, step by step' })));
-    inner.appendChild(list);
-    document.getElementById('drawer').hidden = false;
-  }
-
-  function hide() {
-    app.open = null;
-    toHash();
-    document.getElementById('drawer').hidden = true;
-  }
-
-  function peerTable() {
-    document.getElementById('peer-note').textContent =
-      'The ' + D.priced_count + ' protocols in the snapshot that record both a market cap and a TVL. Their multiples are the model\'s only input beyond each protocol\'s own TVL, growth and age. The last column is what this protocol\'s size alone says its multiple should be: where it differs from the market\'s reading, the size curve is what the model leans on for a protocol of that size.';
-    var body = document.getElementById('peer-rows');
-    PEERS.slice(0, 60).forEach(function (p) {
-      body.appendChild(el('tr', null,
-        el('td', { class: 'name' }, p.name, el('small', { text: p.slug })),
-        el('td', null, el('span', { class: 'tag', text: p.category || 'uncategorised' })),
-        el('td', { class: 'num mono', text: money(p.tvl_usd) }),
-        el('td', { class: 'num mono', text: money(p.mcap_usd) }),
-        el('td', { class: 'num' }, el('span', { class: 'tag' + (p.multiple >= 1 ? ' up' : ''), text: mult(p.multiple) })),
-        el('td', { class: 'num size' }, el('span', { class: 'tag', text: mult(Math.exp(atSize(p.tvl_usd))) }))
-      ));
-    });
-  }
-
-  // Deep links: #p=slug opens a protocol, #q= and #category= pre-filter. The page keeps the state in the
-  // hash, so a filter or a drawer can be sent to someone, and a link is also how a screenshot of one
-  // specific view is taken without a click.
-  function fromHash() {
-    var h = window.location.hash.replace(/^#/, '');
-    if (!h) return;
-    var params = new URLSearchParams(h);
-    if (params.get('q')) { app.q = params.get('q'); document.getElementById('q').value = app.q; }
-    if (params.get('category')) {
-      app.category = params.get('category');
-      var sel = document.getElementById('category');
-      for (var i = 0; i < sel.options.length; i++) if (sel.options[i].value === app.category) sel.selectedIndex = i;
-    }
-    if (params.get('sort')) {
-      app.sort = params.get('sort');
-      app.dir = Number(params.get('dir') || 1);
-    }
-    if (params.get('p')) app.open = params.get('p');
-    // #scroll=board puts the table at the top of the viewport, so a screenshot of one view is one link.
-    app.scroll = params.get('scroll');
-    if (params.get('scope')) {
-      app.scope = params.get('scope');
-      var sc = document.getElementById('scope');
-      for (var j = 0; j < sc.options.length; j++) if (sc.options[j].value === app.scope) sc.selectedIndex = j;
-    }
-  }
-
-  function toHash() {
-    var params = new URLSearchParams();
-    if (app.q) params.set('q', app.q);
-    if (app.category !== 'all') params.set('category', app.category);
-    if (app.scope !== 'all') params.set('scope', app.scope);
-    if (app.sort !== 'rank' || app.dir !== 1) { params.set('sort', app.sort); params.set('dir', String(app.dir)); }
-    if (app.open) params.set('p', app.open);
-    var next = params.toString();
-    try { window.history.replaceState(null, '', next ? '#' + next : window.location.pathname); } catch (e) { /* file:// keeps its own history */ }
-  }
-
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') hide(); });
-  document.getElementById('drawer').addEventListener('click', function (e) { if (e.target.id === 'drawer') hide(); });
-
-  stamp();
-  calibration();
-  method();
-  basisToggle();
-  filters();
-  peerTable();
-  fromHash();
-  draw();
-  if (app.open) open(app.open);
-  if (app.scroll) {
-    var target = document.getElementById(app.scroll === 'board' ? 'rows' : app.scroll === 'peers' ? 'peer-rows' : 'method');
-    if (target) target.scrollIntoView({ block: 'start' });
-  }
+  header();
+  if (state.view === 'detail') detail();
+  else if (state.view === 'model') model();
+  else board();
 })();

@@ -3,112 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pre-token Radar: launch values against four tested models</title>
+<title>Pre-token Radar — implied launch values for 198 pre-token protocols</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="masthead">
-  <div class="lockup">
-    <span class="glyph" aria-hidden="true">◆</span>
-    <div>
-      <div class="wordmark">Pre-token Radar</div>
-      <div class="tagline">four models, one held-out test, the winner printed with its error</div>
-    </div>
-  </div>
-  <dl class="stamp" id="stamp"></dl>
+<header class="top">
+  <a class="brand" href="?view=board" aria-label="Pre-token Radar, board">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.6 18.4 10 10 18.4 1.6 10Z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="10" cy="10" r="2.1" fill="currentColor"/></svg>
+    <span>Pre-token Radar</span>
+  </a>
+  <nav class="tabs" aria-label="Views">
+    <a href="?view=board" data-nav="board">Board</a>
+    <a href="?view=model" data-nav="model">Model</a>
+    <a href="?view=board&amp;status=live" data-nav="live">Live tokens</a>
+  </nav>
+  <p class="meta" id="meta"></p>
 </header>
-
-<main>
-  <section class="panel calib">
-    <div class="calib-head">
-      <div>
-        <div class="calib-label">held-out error, MAE in log units</div>
-        <div class="calib-big" id="calib-headline">—</div>
-        <div class="calib-sub" id="calib-sub"></div>
-      </div>
-      <p class="body" id="calib-body"></p>
-    </div>
-    <div class="model-table" id="model-table"></div>
-  </section>
-
-  <section class="panel method" id="method">
-    <div class="method-head">
-      <h2>The multiple comes from the field: a size curve, then the category</h2>
-      <button class="toggle" type="button" id="basis-toggle" aria-expanded="false">show the category multiples</button>
-    </div>
-    <p class="body" id="method-body"></p>
-    <div class="formula" id="formula"></div>
-    <div class="basis" id="basis" hidden></div>
-  </section>
-
-  <section class="panel">
-    <div class="panel-head">
-      <h2>Board</h2>
-      <div class="controls">
-        <label class="field"><span>Search</span>
-          <input id="q" type="search" placeholder="protocol, category, chain" autocomplete="off">
-        </label>
-        <label class="field"><span>Category</span>
-          <select id="category"></select>
-        </label>
-        <label class="field"><span>Show</span>
-          <select id="scope">
-            <option value="all">all rows</option>
-            <option value="watchlist">watchlist only</option>
-            <option value="early">below the floor</option>
-          </select>
-        </label>
-        <label class="field"><span>Floor</span>
-          <select id="minvalue">
-            <option value="0">any value</option>
-            <option value="10000000">$10M and up</option>
-            <option value="100000000">$100M and up</option>
-            <option value="1000000000">$1B and up</option>
-          </select>
-        </label>
-      </div>
-    </div>
-    <div class="count" id="count"></div>
-    <div class="table-wrap">
-      <table class="board">
-        <thead>
-          <tr>
-            <th class="num"><button type="button" data-sort="rank">#</button></th>
-            <th><button type="button" data-sort="name">Protocol</button></th>
-            <th><button type="button" data-sort="category">Category</button></th>
-            <th class="num"><button type="button" data-sort="tvl">TVL</button></th>
-            <th class="num"><button type="button" data-sort="change">7d</button></th>
-            <th class="num"><button type="button" data-sort="age">Age</button></th>
-            <th class="num"><button type="button" data-sort="multiple">Peer ×</button></th>
-            <th class="num"><button type="button" data-sort="odds">Pays 1×</button></th>
-            <th class="num"><button type="button" data-sort="implied">Implied value · 80% band</button></th>
-          </tr>
-        </thead>
-        <tbody id="rows"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <section class="panel">
-    <div class="panel-head">
-      <h2>Priced peers, and what a given size is worth</h2>
-      <p class="note" id="peer-note"></p>
-    </div>
-    <div class="table-wrap short">
-      <table class="peers">
-        <thead>
-          <tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">MC / TVL</th><th class="num">size curve</th></tr>
-        </thead>
-        <tbody id="peer-rows"></tbody>
-      </table>
-    </div>
-  </section>
-</main>
-
-<aside class="drawer" id="drawer" hidden aria-live="polite">
-  <div class="drawer-inner" id="drawer-inner"></div>
-</aside>
-
+<main id="app" aria-live="polite"></main>
 <script src="../data.js"></script>
 <script src="app.js"></script>
 </body>
