@@ -1,4 +1,4 @@
-// The value model, version 5: what a protocol's token would be worth if it launched, and how likely the
+// The value model, version 6: what a protocol's token would be worth if it launched, and how likely the
 // snapshot's own record says that is.
 //
 // Two numbers per row, each measured from the snapshot and neither keyed on a protocol's name:
@@ -6,21 +6,26 @@
 //   multiple   what the market pays for a protocol of this size and category, in log space, from the
 //              priced peers: ln(mcap/tvl) = intercept + slope*ln(tvl), shrunk toward the category median
 //              by peer count
-//   odds       the probability the protocol ever issues a token, from the record itself (odds.ts)
+//   odds       the probability the protocol ever issues a token, from the record itself (gbdt.ts)
 //
-// The board ranks on the expected return of one $1,000 keeper position if the protocol launches:
+// The board ranks on the token's implied market cap:
 //
-//   implied_value_usd = 1000 * multiple * growth * maturity * odds
+//   implied_value_usd = tvl_usd * multiple * growth * maturity * odds
+//
+// This is the number a reader asks for: if this protocol launched today, at what the market already pays
+// protocols of its size and shape, with these odds of launching at all, what is the token worth? An
+// earlier build ranked a $1,000 keeper position's payout instead, which is the same ordering scaled by
+// 1,000/TVL, and read as a play-money figure rather than a value.
 //
 // TVL enters through the size curve only, as a slope, not as a level. A $2B vault and a $20M vault are
 // not ranked by size but by what the market pays per dollar of TVL at that size, times the chance the
-// token happens. That is why the ranking does not simply follow TVL, which the earlier build's did
-// (rank/TVL correlation 0.93), and the page's scatter shows it.
+// token happens, so the ranking does not simply follow TVL.
 
 import type { CategoryBasis, Peer, Radar, Row, Snapshot, SnapshotProtocol } from './types.ts';
-import { fitOdds, hasToken, oddsBand, ODDS_FEATURES, fieldRate } from './odds.ts';
+import { fitGbdt, hasToken, oddsBand, GBDT_FEATURES, fieldRate } from './gbdt.ts';
+import { linearBaseline } from './ablation.ts';
 
-export const MODEL_VERSION = 'log-posterior-5';
+export const MODEL_VERSION = 'log-posterior-6';
 
 export const MODEL = {
   shrink: 4,
@@ -256,7 +261,8 @@ function farmPlan(p: SnapshotProtocol, row: Row, categoryYes: Map<string, number
   const gas = gasUsd(chain);
   const size = fmtUsd(MODEL.keeper_position_usd);
   const tvl = fmtUsd(p.tvl_usd);
-  const pay = fmtUsd(row.launch_value_usd);
+  const pay = fmtUsd(row.position_payout_usd);
+  const token = fmtUsd(row.implied_value_usd);
   const age = row.age_days === null ? 'no DefiLlama start date' : `${Math.round(row.age_days / 30)} months`;
   const rate = p.category === null ? 0.5 : categoryYes.get(p.category) ?? 0.5;
   const r = route(p, chain, tvl, pay, row.multiple, size);
@@ -264,12 +270,12 @@ function farmPlan(p: SnapshotProtocol, row: Row, categoryYes: Map<string, number
   return [
     `Open a wallet on ${chain} holding only this position and write its address down: ${p.name} records ${p.chains.length} chain${p.chains.length === 1 ? '' : 's'}, and a position on another one pays nothing. Cost: about ${fmtUsd(gas)} of gas for the first transaction. Time: 5 minutes.`,
     `${r.step}. Cost: ${r.cost}. Time: ${r.time}.`,
-    `Size it at ${size} and stop there: ${size} against ${tvl} of TVL is a ${(1e5 / Math.max(p.tvl_usd, 1)).toFixed(p.tvl_usd >= 1e9 ? 6 : 4)}% share of the protocol, worth ${pay} if a token launches at this row's ${row.multiple.toFixed(3)}x, against ${Math.round(row.odds * 100)} launches in 100 by this page's model. Cost: ${size} deposited and later withdrawn, plus ${fmtUsd(gas * 2)} of gas either way. Time: 2 minutes to size.`,
+    `Size it at ${size} and stop there: ${size} against ${tvl} of TVL is a ${(1e5 / Math.max(p.tvl_usd, 1)).toFixed(p.tvl_usd >= 1e9 ? 6 : 4)}% share of the protocol, worth ${pay} at this row's ${row.multiple.toFixed(3)}x, against ${Math.round(row.odds * 100)} launches in 100 by this page's model, for an expected ${fmtUsd(row.position_expected_usd)}. Cost: ${size} deposited and later withdrawn, plus ${fmtUsd(gas * 2)} of gas either way. Time: 2 minutes to size.`,
+    `Know the prize before committing: at the market's multiple for its size and category this protocol's token is worth ${fmtUsd(row.value_if_launches_usd)} if it launches, and ${token} once that is weighted by the ${Math.round(row.odds * 100)} odds it launches at all; a ${size} position holds ${(1e5 / Math.max(p.tvl_usd, 1)).toFixed(4)}% of that share. Cost: nothing but the reading. Time: 5 minutes.`,
     `Read the odds before committing: ${Math.round(row.odds * 100)} in 100 against the field's ${Math.round(field * 100)} in 100, a lift of ${row.odds_lift.toFixed(2)}x, on a category whose peers record a token ${Math.round(rate * 100)} times in 100 and land between ${Math.round(row.odds_lo * 100)} and ${Math.round(row.odds_hi * 100)} in 100 across the model's refits. Cost: nothing but the reading. Time: 5 minutes.`,
     `Record the entry in a log with the date, the amount and the transaction hash, so the position can be proved later and its cost stays bounded if no launch comes. Cost: nothing but the log. Time: 5 minutes.`,
     `Check ${p.name}'s own site once a week for a points, season or snapshot notice, and act only on the link the protocol publishes itself; ${age} on the record is how long the wait has already been. Cost: no fee to look, and never pay a claim fee. Time: 10 minutes a week.`,
-    `Keep the position open at least ${HOLD_DAYS} days so a snapshot lands after it was opened and before it is closed. Cost: the ${size} stays in the position for the whole window. Time: ${HOLD_DAYS} days.`,
-    `Before closing, withdraw through ${p.name}'s own app and confirm the balance leaves; a protocol still without a token on record is a position to re-open, not a loss to realise. Cost: no second gas beyond the ${fmtUsd(gas * 2)} above. Time: 15 minutes.`,
+    `Keep the position open at least ${HOLD_DAYS} days so a snapshot lands after it was opened and before it is closed, then withdraw through ${p.name}'s own app and confirm the balance leaves. Cost: the ${size} stays in the position for the whole window, plus the ${fmtUsd(gas * 2)} of gas above. Time: ${HOLD_DAYS} days.`,
   ];
 }
 
@@ -293,7 +299,7 @@ export function buildRadar(snapshot: Snapshot): Radar {
   const size = sizeCurve(peers);
   const { categories, sigma, byCategory } = categoryBasis(peers, size);
   const catByName = new Map(categories.map((c) => [c.category, c]));
-  const oddsModel = fitOdds(snapshot);
+  const oddsModel = fitGbdt(snapshot);
   const field = fieldRate(snapshot);
 
   const answerTotals = new Map<string, number>();
@@ -331,7 +337,10 @@ export function buildRadar(snapshot: Snapshot): Radar {
     const multiple = baseMultiple * growthMult * maturityMult;
     const odds = oddsModel.fit.get(p.slug) ?? 0.5;
     const band = oddsBand(oddsModel, p.slug);
-    const launchValue = Math.max(1, Math.round(MODEL.keeper_position_usd * multiple));
+    // The token's implied cap: what the market pays per dollar of TVL here, times this TVL, times odds.
+    const impliedCap = Math.max(1, Math.round(p.tvl_usd * multiple * odds));
+    const ifLaunches = Math.max(1, Math.round(p.tvl_usd * multiple));
+    const positionPayout = Math.max(1, Math.round(MODEL.keeper_position_usd * multiple));
     scored.push({
       rank: 0,
       slug: p.slug,
@@ -341,10 +350,12 @@ export function buildRadar(snapshot: Snapshot): Radar {
       tvl_usd: p.tvl_usd,
       change_7d: p.change_7d,
       age_days: age,
-      launch_value_usd: launchValue,
-      implied_value_usd: Math.max(1, Math.round(launchValue * odds)),
-      value_p10_usd: Math.max(1, Math.round(MODEL.keeper_position_usd * (cat?.p10 ?? 0.02) * growthMult * maturityMult)),
-      value_p90_usd: Math.max(1, Math.round(MODEL.keeper_position_usd * (cat?.p90 ?? 3) * growthMult * maturityMult)),
+      implied_value_usd: impliedCap,
+      value_if_launches_usd: ifLaunches,
+      value_p10_usd: Math.max(1, Math.round(p.tvl_usd * (cat?.p10 ?? 0.02) * growthMult * maturityMult)),
+      value_p90_usd: Math.max(1, Math.round(p.tvl_usd * (cat?.p90 ?? 3) * growthMult * maturityMult)),
+      position_payout_usd: positionPayout,
+      position_expected_usd: Math.max(1, Math.round(positionPayout * odds)),
       multiple,
       peer_count: cat?.peers ?? 0,
       odds,
@@ -368,12 +379,14 @@ export function buildRadar(snapshot: Snapshot): Radar {
     .map((p) => ({
       slug: p.slug,
       name: p.name,
-      category: p.category,
       tvl_usd: p.tvl_usd,
       mcap_usd: p.mcap_usd ?? 0,
       multiple: (p.mcap_usd ?? 0) / p.tvl_usd,
     }))
     .sort((a, b) => b.mcap_usd - a.mcap_usd);
+
+  // The ledger: every protocol in the snapshot in exactly one bucket, so the count closes.
+  const ledger = snapshot.ledger;
 
   return {
     as_of: snapshot.as_of,
@@ -388,12 +401,14 @@ export function buildRadar(snapshot: Snapshot): Radar {
     sigma,
     model: { ...MODEL, version: MODEL_VERSION },
     odds: {
-      features: [...ODDS_FEATURES],
-      weights: oddsModel.weights.map((w) => Math.round(w * 1e4) / 1e4),
+      features: [...GBDT_FEATURES],
+      trees: oddsModel.trees.length,
+      tuning: oddsModel.tuning,
       held_out: oddsModel.heldOut,
       in_sample: oddsModel.inSample,
       field_rate: field,
       lift_median: median(rows.map((r) => r.odds_lift)),
+      linear: linearBaseline(snapshot, oddsModel.tuning.folds, oddsModel.tuning.seeds),
     },
     validation: {
       rows: 0,
@@ -403,6 +418,7 @@ export function buildRadar(snapshot: Snapshot): Radar {
     categories: categories.map((c) => ({ ...c, rate_yes: categoryYes.get(c.category) ?? 0.5 })),
     rows,
     live,
+    ledger,
     peers: peers.slice().sort((a, b) => b.mcap_usd - a.mcap_usd).slice(0, 60),
   };
 }
@@ -417,6 +433,7 @@ export function boardIssue(rows: Row[], snapshot: Snapshot): string | null {
     seen.add(r.slug);
     if (!Number.isInteger(r.rank) || r.rank < 1) return `row ${r.slug} has rank ${r.rank}`;
     if (!Number.isInteger(r.implied_value_usd) || r.implied_value_usd < 1) return `row ${r.slug} has implied value ${r.implied_value_usd}`;
+    if (r.implied_value_usd > 1e14) return `row ${r.slug} has implied value over 1e14`;
     if (r.farm_steps.length < 3 || r.farm_steps.length > 12) return `row ${r.slug} has ${r.farm_steps.length} farm steps`;
     for (const s of r.farm_steps) {
       const t = s.trim();

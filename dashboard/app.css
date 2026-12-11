@@ -269,6 +269,26 @@ svg text { fill: var(--text-3); font-size: 9px; font-family: var(--mono); }
 }
 .cost { color: var(--text-3); }
 
+.ledger { padding: var(--s4) var(--s5); margin-bottom: var(--s4); }
+.lh { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s4); flex-wrap: wrap; }
+.lcheck { font-family: var(--mono); font-size: 12px; color: var(--text-2); }
+.lcheck .ok { color: var(--lime); }
+.lcheck .bad { color: var(--rose); }
+.lbars { display: flex; height: 22px; border-radius: 3px; overflow: hidden; margin: var(--s3) 0; gap: 2px; }
+.lbar { display: flex; flex: 1; }
+.lbar i { display: block; flex-basis: 0; }
+.lnotes { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.lnotes li { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--text-2); }
+.lnotes b { font-family: var(--mono); color: var(--text); min-width: 34px; text-align: right; }
+.lnotes em { color: var(--text-3); font-style: normal; }
+.sw { width: 9px; height: 9px; border-radius: 2px; flex: none; align-self: center; }
+
+.bar.val { margin-top: 3px; height: 3px; }
+.bar.val i { background: var(--lime); }
+.dval.wide { grid-column: span 2; }
+.dval .v.big { font-size: 26px; color: var(--lime); }
+.featlist { margin: 0; padding-left: 18px; color: var(--text-2); font-size: 13px; display: grid; gap: 4px; }
+
 @media (max-width: 860px) {
   .lede, .grid2 { grid-template-columns: 1fr; gap: var(--s5); }
   .facts { border-left: 0; border-top: 1px solid var(--line); padding-left: 0; padding-top: var(--s3); }

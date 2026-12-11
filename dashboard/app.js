@@ -7,6 +7,7 @@
   const $ = (id) => document.getElementById(id);
   const money = (n) => {
     if (n === null || n === undefined || !Number.isFinite(n)) return '—';
+    if (n >= 1e12) return `$${(n / 1e12).toFixed(2)}T`;
     if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
     if (n >= 1e6) return `$${(n / 1e6).toFixed(n >= 1e8 ? 0 : 1)}M`;
     if (n >= 1e3) return `$${Math.round(n / 1e3)}K`;
@@ -15,8 +16,8 @@
   const pct = (p, d = 0) => `${(p * 100).toFixed(d)}%`;
   const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const sum = (a) => a.reduce((x, y) => x + y, 0);
-  const medianOdds = () => {
-    const s = D.rows.map((r) => r.odds).sort((a, b) => a - b);
+  const median = (a) => {
+    const s = a.slice().sort((x, y) => x - y);
     return s.length === 0 ? 0 : s[s.length >> 1];
   };
 
@@ -25,10 +26,10 @@
   $('lede-count').textContent = D.board_size;
 
   const topmeta = [
-    ['rows', D.board_size],
+    ['ranked', D.board_size],
+    ['accounted', D.ledger.total],
     ['watchlist', D.watchlist_size],
     ['priced peers', D.priced_count],
-    ['under floor', D.early_size],
   ];
   $('topmeta').innerHTML = topmeta.map(([k, v]) => `<span>${esc(k)} <b>${v}</b></span>`).join('');
 
@@ -36,14 +37,23 @@
   const bestModel = D.validation.models[0];
   const worstModel = D.validation.models[D.validation.models.length - 1];
   const facts = [
+    ['odds held-out AUC', held.auc.toFixed(3), held.auc >= 0.7 ? 'good' : 'warn'],
+    ['same folds, linear AUC', D.odds.linear.auc.toFixed(3), ''],
+    ['refits behind both', `${held.folds}`, ''],
     ['value model log MAE', bestModel ? bestModel.mae_log.toFixed(3) : '—', 'good'],
     ['constant baseline', worstModel ? worstModel.mae_log.toFixed(3) : '—', ''],
-    ['odds held-out AUC', held.auc.toFixed(3), held.auc >= 0.7 ? 'good' : 'warn'],
-    ['odds held-out Brier', held.brier.toFixed(3), ''],
-    ['refits behind the AUC', `${held.folds}`],
-    ['median row odds', pct(medianOdds()), 'warn'],
+    ['accounts closed', `${D.ledger.sum} / ${D.ledger.total}`, 'good'],
   ];
   $('facts').innerHTML = facts.map(([k, v, cls]) => `<div><dt>${esc(k)}</dt><dd class="${cls}">${esc(v)}</dd></div>`).join('');
+
+  // ---------------------------------------------------------------- ledger
+  const LB = D.ledger.buckets;
+  $('lcheck').innerHTML = `<b>${D.ledger.sum}</b> of <b>${D.ledger.total}</b> · <span class="${D.ledger.closes ? 'ok' : 'bad'}">${D.ledger.closes ? 'closes' : 'does not close'}</span>`;
+  const LCOLOR = { 'ranked-watch': '#c2f24a', 'ranked-floor': '#8fd14f', 'ranked-early': '#4b6b2a', live: '#52d0e0', wrapper: '#3c4a5c' };
+  $('lbars').innerHTML = LB.filter((b) => b.count > 0)
+    .map((b) => `<div class="lbar" title="${esc(b.title)}: ${b.count}"><i style="flex:${b.count};background:${LCOLOR[b.key] ?? '#333'}"></i></div>`)
+    .join('');
+  $('lnotes').innerHTML = LB.map((b) => `<li><span class="sw" style="background:${LCOLOR[b.key] ?? '#333'}"></span><b>${b.count}</b> ${esc(b.title)} <em>${esc(b.note)}</em></li>`).join('');
 
   // ---------------------------------------------------------------- tabs
   const panels = { board: 'panel-board', model: 'panel-model', odds: 'panel-odds', live: 'panel-live', method: 'panel-method' };
@@ -69,20 +79,20 @@
     const cat = $('fcat').value;
     const chain = $('fchain').value;
     const minOdds = Number($('fodds').value) || 0;
-    const minTvl = (Number($('ftvl').value) || 0) * 1e6;
+    const minVal = (Number($('fval').value) || 0) * 1e6;
     return rows.filter((r) => {
       if (cat && (r.category ?? '—') !== cat) return false;
       if (chain && !r.chains.includes(chain)) return false;
       if (r.odds < minOdds) return false;
-      if (r.tvl_usd < minTvl) return false;
+      if (r.implied_value_usd < minVal) return false;
       if (q && !`${r.name} ${r.slug} ${r.category ?? ''} ${r.chains.join(' ')}`.toLowerCase().includes(q)) return false;
       return true;
     });
   }
 
-  const numeric = new Set(['rank', 'tvl_usd', 'odds', 'multiple', 'launch_value_usd', 'implied_value_usd', 'age_days']);
+  const numeric = new Set(['rank', 'tvl_usd', 'odds', 'multiple', 'value_if_launches_usd', 'implied_value_usd', 'position_expected_usd', 'age_days']);
   function sortRows(list) {
-    const out = list.slice().sort((a, b) => {
+    return list.slice().sort((a, b) => {
       const x = a[sortKey];
       const y = b[sortKey];
       if (numeric.has(sortKey)) {
@@ -92,12 +102,12 @@
       }
       return String(x ?? '').localeCompare(String(y ?? '')) * sortDir;
     });
-    return out;
   }
 
   function drawBoard() {
     const list = sortRows(filtered());
     const maxOdds = Math.max(0.01, ...rows.map((r) => r.odds));
+    const maxVal = Math.max(1, ...rows.map((r) => r.implied_value_usd));
     $('bcount').textContent = `${list.length} of ${rows.length} rows`;
     $('rows').innerHTML = list
       .map(
@@ -109,8 +119,9 @@
           <td class="num">${money(r.tvl_usd)}</td>
           <td class="num"><span class="odds ${r.odds >= 0.6 ? 'hi' : ''}">${pct(r.odds)}</span><div class="bar"><i style="width:${Math.round((r.odds / maxOdds) * 100)}%"></i></div></td>
           <td class="num mult">${r.multiple.toFixed(3)}×</td>
-          <td class="num value">${money(r.launch_value_usd)}</td>
-          <td class="num value">${money(r.implied_value_usd)}</td>
+          <td class="num">${money(r.value_if_launches_usd)}</td>
+          <td class="num value">${money(r.implied_value_usd)}<div class="bar val"><i style="width:${Math.max(2, Math.round((r.implied_value_usd / maxVal) * 100))}%"></i></div></td>
+          <td class="num dim">${money(r.position_expected_usd)}</td>
           <td class="num dim">${r.age_days === null ? '—' : `${Math.round(r.age_days / 30)}mo`}</td>
         </tr>`,
       )
@@ -128,13 +139,13 @@
       drawBoard();
     });
   }
-  for (const id of ['q', 'fcat', 'fchain', 'fodds', 'ftvl']) $(id).addEventListener('input', drawBoard);
+  for (const id of ['q', 'fcat', 'fchain', 'fodds', 'fval']) $(id).addEventListener('input', drawBoard);
   $('freset').addEventListener('click', () => {
     $('q').value = '';
     $('fcat').value = '';
     $('fchain').value = '';
     $('fodds').value = '0';
-    $('ftvl').value = '0';
+    $('fval').value = '0';
     drawBoard();
   });
 
@@ -151,14 +162,14 @@
       </div>
       <div class="dsub">${esc(r.chains.join(' · ') || 'no chain on record')} · ${r.age_days === null ? 'no start date' : `${Math.round(r.age_days / 30)} months on record`}</div>
       <div class="dvalues">
-        <div class="dval"><div class="k">Expected</div><div class="v value">${money(r.implied_value_usd)}</div></div>
-        <div class="dval"><div class="k">If it launches</div><div class="v">${money(r.launch_value_usd)}</div></div>
+        <div class="dval wide"><div class="k">Implied cap if it launches</div><div class="v value big">${money(r.implied_value_usd)}</div></div>
+        <div class="dval"><div class="k">Token if it launches</div><div class="v">${money(r.value_if_launches_usd)}</div></div>
         <div class="dval"><div class="k">Launch odds</div><div class="v odds">${pct(r.odds, 1)}</div></div>
         <div class="dval"><div class="k">Odds interval</div><div class="v">${pct(r.odds_lo, 0)}–${pct(r.odds_hi, 0)}</div></div>
         <div class="dval"><div class="k">Multiple</div><div class="v">${r.multiple.toFixed(3)}×</div></div>
         <div class="dval"><div class="k">Value band</div><div class="v">${money(r.value_p10_usd)}–${money(r.value_p90_usd)}</div></div>
         <div class="dval"><div class="k">TVL</div><div class="v">${money(r.tvl_usd)}</div></div>
-        <div class="dval"><div class="k">Category peers</div><div class="v">${r.peer_count}</div></div>
+        <div class="dval"><div class="k">$1K position</div><div class="v">${money(r.position_payout_usd)} if it launches · ${money(r.position_expected_usd)} expected</div></div>
       </div>
       <p class="muted small">
         ${cat
@@ -193,7 +204,7 @@
       .join('') +
     `</tbody>`;
 
-  // size curve scatter
+  // size curve
   {
     const svg = $('sizecurve');
     const W = 560;
@@ -212,13 +223,13 @@
     for (let i = 0; i <= 4; i += 1) {
       const x = pad.l + ((W - pad.l - pad.r) * i) / 4;
       g += `<line x1="${x}" y1="${pad.t}" x2="${x}" y2="${H - pad.b}" stroke="#262b34"/>`;
-      g += `<text x="${x}" y="${H - pad.b + 14}" text-anchor="middle">$${Math.pow(10, x0 + ((x1 - x0) * i) / 4).toExponential(0).replace('e+', 'e')}</text>`;
+      g += `<text x="${x}" y="${H - pad.b + 14}" text-anchor="middle">${money(Math.pow(10, x0 + ((x1 - x0) * i) / 4))}</text>`;
     }
-    // Log ticks at whole multiples of 10: a reader compares a row's multiple to a power of ten, not to a decimal.
     for (let e = Math.ceil(y0); e <= Math.floor(y1); e += 1) {
       const y = sy(e);
+      const v = Math.pow(10, e);
       g += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="#262b34"/>`;
-      g += `<text x="${pad.l - 6}" y="${y + 3}" text-anchor="end">${Math.pow(10, e) >= 1 ? `${Math.pow(10, e).toLocaleString('en-US')}×` : `${Math.pow(10, e).toFixed(2)}×`}</text>`;
+      g += `<text x="${pad.l - 6}" y="${y + 3}" text-anchor="end">${v >= 1 ? `${v.toLocaleString('en-US')}×` : `${v.toFixed(2)}×`}</text>`;
     }
     for (const p of pts) g += `<circle cx="${sx(Math.log10(p.tvl_usd)).toFixed(1)}" cy="${sy(Math.log10(p.multiple)).toFixed(1)}" r="2.4" fill="#52d0e0" opacity="0.55"/>`;
     const curveY = (logTvl) => D.size_curve.intercept + D.size_curve.slope * logTvl;
@@ -238,7 +249,6 @@
     const tvlRank = new Map(rows.slice().sort((a, b) => b.tvl_usd - a.tvl_usd).map((r, i) => [r.slug, i + 1]));
     const n = rows.length;
     const s = (v) => pad + ((v - 1) / Math.max(1, n - 1)) * (W - pad * 2);
-    // The diagonal is the line the board would fall on if it ranked by size; the spread off it is the point.
     let g = `<line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${pad}" stroke="#333a46"/>`;
     g += `<line x1="${pad}" y1="${H - pad}" x2="${W - pad}" y2="${H - pad}" stroke="#262b34"/><line x1="${pad}" y1="${pad}" x2="${pad}" y2="${H - pad}" stroke="#262b34"/>`;
     for (const r of rows) g += `<circle cx="${s(r.rank).toFixed(1)}" cy="${s(tvlRank.get(r.slug)).toFixed(1)}" r="1.9" fill="#f2b04a" opacity="0.6"/>`;
@@ -265,9 +275,17 @@
   }
 
   // ---------------------------------------------------------------- odds panel
-  $('weights').innerHTML =
-    `<tr><th>Feature</th><th class="num">Coefficient</th></tr>` +
-    D.odds.features.map((f, i) => `<tr><td>${esc(f)}</td><td class="num" style="color:${D.odds.weights[i] >= 0 ? '#c2f24a' : '#f2698a'}">${D.odds.weights[i].toFixed(3)}</td></tr>`).join('');
+  $('otrees').textContent = D.odds.trees;
+  $('otrees2').textContent = D.odds.trees;
+  $('odepth').textContent = D.odds.tuning.depth;
+  $('features').innerHTML = D.odds.features.map((f) => `<li>${esc(f)}</li>`).join('');
+
+  const lin = D.odds.linear;
+  $('ablation').innerHTML =
+    `<tr><th>Fit</th><th class="num">AUC</th><th class="num">Brier</th></tr>` +
+    `<tr class="best"><td>${D.odds.trees} regression trees, depth ${D.odds.tuning.depth}</td><td class="num">${held.auc.toFixed(3)}</td><td class="num">${held.brier.toFixed(3)}</td></tr>` +
+    `<tr><td>L2 logistic, one linear score</td><td class="num">${lin.auc.toFixed(3)}</td><td class="num">${lin.brier.toFixed(3)}</td></tr>` +
+    `<tr><td class="muted">trees minus linear</td><td class="num value">+${((held.auc - lin.auc) * 100).toFixed(1)} pts</td><td class="num">−${((lin.brier - held.brier) * 100).toFixed(1)} pts</td></tr>`;
 
   const oddsFacts = [
     ['held-out AUC', held.auc.toFixed(3)],
@@ -288,7 +306,7 @@
 
   // ---------------------------------------------------------------- live panel
   $('live').innerHTML =
-    `<thead><tr><th>Protocol</th><th>Category</th><th class="num">Mark cap</th><th class="num">TVL</th><th class="num">Multiple</th></tr></thead><tbody>` +
+    `<thead><tr><th>Protocol</th><th>Category</th><th class="num">Market cap</th><th class="num">TVL</th><th class="num">Multiple</th></tr></thead><tbody>` +
     D.live.slice(0, 120).map((p) => `<tr><td class="name">${esc(p.name)}</td><td class="dim">${esc(p.category ?? '—')}</td><td class="num">${money(p.mcap_usd)}</td><td class="num">${money(p.tvl_usd)}</td><td class="num mult">${p.multiple.toFixed(3)}×</td></tr>`).join('') +
     `</tbody>`;
 
@@ -303,6 +321,7 @@
   $('mfloor').textContent = money(D.floor_usd);
   $('mrows').textContent = D.board_size;
   $('mwatch').textContent = D.watchlist_size;
+  $('mledger').textContent = D.ledger.sum;
 
   drawBoard();
 })();

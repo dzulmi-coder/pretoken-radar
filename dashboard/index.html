@@ -1,9 +1,9 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Radar — 758 protocols, ranked by launch-adjusted value</title>
+<title>Token Radar — 758 protocols accounted, 198 ranked by the token's implied cap</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -20,22 +20,31 @@
 
   <section class="lede">
     <div>
-      <p class="kicker">Pre-token protocols on DefiLlama, <span id="lede-count"></span> of them</p>
+      <p class="kicker">Pre-token protocols on DefiLlama, <span id="lede-count"></span> ranked of 758</p>
       <p class="lede-body">
-        Every row is ranked on <strong>one keeper position's expected payout if its token launches</strong>:
-        the multiple the market pays per dollar of TVL at that size and category, times the growth and maturity
-        adjustments, times the measured odds that a token ever appears. TVL enters as the slope of a log-log size
-        curve, not as a level, so the board is not a TVL list — the scatter below shows the two rankings side by side.
+        Each row is ranked by <strong>what its token would be worth if it launched today</strong>: the market's own
+        price per dollar of TVL at that size and category, times this protocol's TVL, times the measured odds a token
+        ever appears. A massive vault with thin odds and a smaller one the field expects to launch trade places on
+        this board, and the second column prices a $1,000 keeper position so the two claims are both visible.
       </p>
     </div>
     <dl class="facts" id="facts"></dl>
+  </section>
+
+  <section class="panel ledger" id="panel-ledger">
+    <div class="lh">
+      <h2 class="small">Every protocol in the snapshot, accounted for</h2>
+      <span class="lcheck" id="lcheck"></span>
+    </div>
+    <div class="lbars" id="lbars"></div>
+    <ul class="lnotes" id="lnotes"></ul>
   </section>
 
   <nav class="tabs" role="tablist">
     <button role="tab" aria-selected="true" data-tab="board">Board</button>
     <button role="tab" aria-selected="false" data-tab="model">Value model</button>
     <button role="tab" aria-selected="false" data-tab="odds">Launch odds</button>
-    <button role="tab" aria-selected="false" data-tab="live">Live tokens</button>
+    <button role="tab" aria-selected="false" data-tab="live">Priced peers</button>
     <button role="tab" aria-selected="false" data-tab="method">Method</button>
   </nav>
 
@@ -47,8 +56,8 @@
       <label class="num">min odds
         <input id="fodds" type="number" min="0" max="1" step="0.05" value="0">
       </label>
-      <label class="num">min TVL $
-        <input id="ftvl" type="number" min="0" step="10" value="0">M
+      <label class="num">min implied
+        <input id="fval" type="number" min="0" step="1" value="0">M
       </label>
       <button id="freset" class="ghost">Reset</button>
       <span class="count" id="bcount"></span>
@@ -64,15 +73,16 @@
             <th data-sort="tvl_usd" class="num">TVL</th>
             <th data-sort="odds" class="num">Launch odds</th>
             <th data-sort="multiple" class="num">Multiple</th>
-            <th data-sort="launch_value_usd" class="num">If it launches</th>
-            <th data-sort="implied_value_usd" class="num">Expected</th>
+            <th data-sort="value_if_launches_usd" class="num">Token if it launches</th>
+            <th data-sort="implied_value_usd" class="num">Implied cap</th>
+            <th data-sort="position_expected_usd" class="num">$1K position</th>
             <th data-sort="age_days" class="num">Age</th>
           </tr>
         </thead>
         <tbody id="rows"></tbody>
       </table>
     </div>
-    <p class="toggle-note">Expected = $1,000 × multiple × odds. Click a row for its farm route, its interval and the category it is priced in.</p>
+    <p class="toggle-note">Implied cap = TVL × multiple × growth × maturity × odds: what the field pays for a protocol of this size and shape, scaled by the chance the token exists. $1K position = the same at a $1,000 deposit. Click a row for its farm route and both intervals.</p>
   </section>
 
   <section class="panel hidden" id="panel-model">
@@ -103,32 +113,49 @@
 
   <section class="panel hidden" id="panel-odds">
     <h2>What predicts a token?</h2>
-    <p class="muted">The snapshot answers "does this protocol have a token?" once per protocol, and 416 of 758 answer
-      yes. Both answers are used: a logistic regression on the record's own numbers, refitted on four fifths of the
-      field and asked about the fifth, five folds by three seeds.</p>
+    <p class="muted">The snapshot answers "does this protocol have a token?" once per protocol: 416 of 758 answer yes.
+      The logit is a sum of <span id="otrees"></span> depth-<span id="odepth"></span> trees fitted to the log-loss
+      gradient on the record's own nine features, refitted on nine tenths of the field and asked about the tenth.
+      The launch question is a conjunction — the category answers yes <em>and</em> the protocol is not a wrapper
+      <em>and</em> it has run long enough — and a tree finds that split where a linear score cannot.</p>
     <div class="grid2">
-      <div>
-        <h2 class="small">Coefficients</h2>
-        <table class="mini" id="weights"></table>
-        <p class="muted small">A positive coefficient raises the odds. Feature scales are fixed before the fit, so the
-          numbers compare directly, not by magnitude of the raw field.</p>
-      </div>
       <div>
         <h2 class="small">Held-out fit</h2>
         <dl class="facts" id="oddsfacts"></dl>
-        <p class="muted small">AUC is the chance a launch is ranked above a non-launch; 0.5 is a coin, 1.0 perfect. Brier
-          is mean squared error on the probability itself. The in-sample row is here for contrast, never as the claim.</p>
+        <p class="muted small">AUC is the chance a launch is ranked above a non-launch; 0.5 is a coin, 1.0 perfect.
+          Brier is mean squared error on the probability itself. The in-sample row is here for contrast, never as the claim.</p>
+      </div>
+      <div>
+        <h2 class="small">Trees against a linear score</h2>
+        <table class="mini" id="ablation"></table>
+        <p class="muted small">The same nine features, the same 30 held-out folds, fitted twice: once as L2 logistic
+          regression and once as <span id="otrees2"></span> trees. The gap is what a conjunction buys — a once-linear
+          model has to spend one coefficient on a rule that only fires when three conditions hold together.</p>
+      </div>
+    </div>
+    <div class="grid2 mt">
+      <div>
+        <h2 class="small">Features</h2>
+        <ul class="featlist" id="features"></ul>
+      </div>
+      <div>
+        <h2 class="small">What the features are, and are not</h2>
+        <p class="muted small">No feature is a protocol's name, its slug or a hand-kept allowlist. The category rate is
+          computed with the protocol itself removed, so a peer's own label never leaks into its own feature, and a
+          wrapper scored after its parent does not see it. The only name-shaped feature is whether the name carries a
+          digit, which catches a version marker a category rule misses; it is one bit, and the ablation would show if
+          the rest carried it.</p>
       </div>
     </div>
     <h2>Answer rate by category</h2>
-    <p class="muted">The chair is empty in some categories and full in others; that is most of what the model learns.</p>
+    <p class="muted">The chair is empty in some categories and full in others; that is most of what the trees learn.</p>
     <div class="tablewrap short"><table id="rates"></table></div>
   </section>
 
   <section class="panel hidden" id="panel-live">
     <h2>Priced peers</h2>
-    <p class="muted">Protocols whose token already trades, by market cap. These are the evidence: 416 rows that
-      answered yes, 119 of them with a market cap on record to divide by TVL.</p>
+    <p class="muted">Protocols whose token already trades, by market cap. These are the evidence: 129 carry a market
+      cap on record to divide by TVL, and that ratio is what the value model is fitted on.</p>
     <div class="tablewrap"><table id="live"></table></div>
   </section>
 
@@ -141,17 +168,18 @@
         centre is the category median shrunk toward that curve with weight <code>n/(n+4)</code>, and an 80% band of
         <code>exp(centre ± 1.2816·sigma)</code> where sigma is the model's own leave-one-out residual.
         <span id="mchain"></span></li>
-      <li><strong>Odds.</strong> Logistic regression with L2, nine features, fixed seed and fixed passes, so the
-        coefficients are reproducible byte for byte. Held-out AUC <span id="mauc"></span>, Brier
+      <li><strong>Odds.</strong> Gradient-boosted trees on nine record features, a fixed seed and a fixed split search,
+        so the trees are reproducible byte for byte. Held-out AUC <span id="mauc"></span>, Brier
         <span id="mbrier"></span>, from <span id="mfolds"></span> refits.</li>
-      <li><strong>Rank.</strong> <code>$1,000 × multiple × odds</code>. Two protocols with the same multiple are
-        separated by the chance the token exists at all, which is the point of the exercise.</li>
+      <li><strong>Rank.</strong> <code>TVL × multiple × growth × maturity × odds</code>, the token's implied market cap.
+        A second column prices a $1,000 keeper position, which is the same ordering divided by TVL.</li>
       <li><strong>What the band does not say.</strong> It is the model's error on protocols like the row, not a
         promise about the row. A 236× band on a thin category means the category has three peers, not that the
         protocol is a coin flip.</li>
     </ol>
     <p class="muted">Snapshot <span id="msource"></span>, floor <span id="mfloor"></span>, <span id="mrows"></span>
-      rows on the board, <span id="mwatch"></span> watchlist protocols all present.</p>
+      rows on the board, <span id="mwatch"></span> watchlist protocols all present, <span id="mledger"></span> of 758
+      accounted for.</p>
   </section>
 </main>
 <div id="detail" class="detail" hidden>

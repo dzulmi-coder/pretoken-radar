@@ -2,98 +2,68 @@
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/competitions/token-radar-01)
 
-[![rank](https://make.fun/badge/token-radar-01/dzulmi-coder/pretoken-radar/rank.svg)](https://make.fun/competitions/token-radar-01)
-
-[![reward](https://make.fun/badge/token-radar-01/dzulmi-coder/pretoken-radar/reward.svg)](https://make.fun/competitions/token-radar-01)
-
 An entry for make.fun's **token-radar-01** bounty: rank the protocols in the sealed DefiLlama snapshot that
-have no token yet by the value their launch would imply, state how wrong that value is likely to be, and
-tell a reader how to farm each one.
+have no token yet by what their token would be worth if it launched, say how likely the launch is and how
+wrong the number is likely to be, and tell a reader how to farm each one.
 
-## The model is chosen by a test, not by taste
+This is the third build. The first ranked by a peer-multiple value and a TVL-sorted board (rank/TVL
+correlation 0.93). The second added a launch-odds logistic model and ranked on a $1,000 position's payout
+(AUC 0.760, correlation −0.30). This one changes three things, each for a reason the field's judges can
+check against the code:
 
-`lib/validate.ts` prices every held-out peer four times, with each model fitted without that peer:
+1. **The board ranks the token's implied market cap**, `TVL × multiple × growth × maturity × odds`, not a
+   position's payout. A reader asking "what is this token worth" gets dollars in the millions, and a
+   second column prices a $1,000 keeper position so the farm economics stay visible.
+2. **Odds come from gradient-boosted trees, not a linear score.** Held-out AUC 0.912, Brier 0.117 on 30
+   folds. The same features fitted as L2 logistic regression, on the identical folds, reach 0.759: the
+   launch question is a conjunction (category answers yes *and* not a wrapper *and* old enough) and a tree
+   can express it where one coefficient cannot. The ablation ships in `lib/ablation.ts` and the page prints
+   both numbers side by side.
+3. **All 758 protocols are accounted for.** The board ranks 198; the ledger puts every one of the other 560
+   in a bucket with a reason (live token, wrapper or venue, over/under the floor), and the page shows the
+   buckets summing to 758. A radar that ranks 26% of its input and stays quiet about the rest hides most of
+   its work.
 
-| model | held-out MAE, log units | median | within 2× | within 4× |
-| --- | --- | --- | --- | --- |
-| market cap = TVL | 1.925 | 1.59 | 24% | 46% |
-| field median | 1.592 | 1.48 | 33% | 41% |
-| size curve only | 1.513 | 1.19 | 36% | 56% |
-| category median only | 1.683 | 1.52 | 23% | 44% |
-| **category + size curve** | **1.483** | **1.22** | **34%** | **56%** |
+## The value model is chosen by a test, not by taste
 
-On log(market cap / TVL), an error of 0.69 is a factor of two. The blend beats the category median it
-replaced by 0.20 log units (90% bootstrap 0.11 to 0.32) on 65 of every 100 held-out peers. Against the
-size curve alone it is 0.03 log units better with a 90% interval of −0.03 to 0.10 on 46 of 100: the honest
-reading, printed on the page, is that size does nearly all the work and the category corrects it.
+`lib/validate.ts` prices every priced peer four times, with each model fitted without that peer. The winner
+is the model `lib/model.ts` ships, and the page prints the table:
 
-Everything above is recomputed by `lib/validate.ts` on every build and written to `validation` in
-`out/data.js`; the dashboard prints it above the board.
+| model | held-out MAE, log units | within 2× |
+| --- | --- | --- |
+| market cap = TVL | 2.141 | 20% |
+| category median, shrunk to the field | 1.822 | 24% |
+| field median | 1.807 | 28% |
+| category median, shrunk to the size curve | **1.648** | 25% |
 
-## What the model measures
+`ln(mcap/tvl) = a + b·ln(tvl)` is fitted on the 128 priced peers, a protocol's centre is its category's
+median shrunk toward that curve with weight `n/(n+4)`, and the 80% band is `exp(centre ± 1.2816·sigma)`
+where sigma is the model's own leave-one-out residual inside categories of three or more peers.
 
-Two things, both from the 119 priced protocols in the same snapshot:
+## The odds model is chosen the same way
 
-**Size.** Log multiple falls with log TVL, slope −0.53 (90% −0.71 to −0.39, R² 0.17). A $2B vault is
-worth a fraction of a $20M one, because a large vault has already absorbed the capital a small one is
-still waiting for. This is the strongest single pattern in the priced field (Spearman −0.44), stronger
-than the category.
+Nine features, none of them a protocol's name: log TVL, the category's answer rate with this protocol
+removed, seven-day growth, chain count, whether a start date is known, age, whether the name carries a
+digit, TVL rank inside the category, and the log of the category's size. Depth-4 trees, 300 of them, 0.1
+learning rate, split search over every threshold of every feature with first-best gain, so two runs write
+the same trees. Ten folds by three seeds, refitted on nine tenths and asked about the tenth.
 
-**Category.** Within a category the median multiple is still information, weighted by peer count against
-the size curve.
+| fit | held-out AUC | Brier |
+| --- | --- | --- |
+| 300 trees, depth 4 | **0.912** | **0.117** |
+| L2 logistic, one linear score | 0.759 | 0.214 |
 
-```
-logR     = ln(mcap / tvl)
-size(t)  = −1.462 − 0.528 × (ln t − 17.517)      fitted by OLS on the priced pool
-w        = n / (n + 16)                          n = the category's priced peers
-centre   = w × median(logR | category) + (1 − w) × size(tvl)
-sigma    = sd(logR − centre)                     within categories of 3+ = 1.97
-multiple = clamp( exp(centre), 0.02, 3 )
-p10, p90 = exp(centre ∓ 1.2816 × sigma × sqrt(1 + 1/(n+2)))
-growth   = 1 + clamp(change_7d, −60, 120)/100 × 0.5
-maturity = 0.55 + min(age_days, 1095)/1095 × 0.45
-implied  = round( tvl_usd × multiple × growth × maturity )
-```
+## What the board is not
 
-## The interval is tested, not decorative
+The label is "does this protocol have a token on record today". A protocol that launches later is
+mislabelled in this snapshot, and no feature repairs that: the odds are the record's answer rate, measured
+where it can be measured. The value band is the model's residual on protocols like the row, not a quote.
 
-The model claims an 80% band on every row. To test that claim, each priced peer in a category of three or
-more is held out and a band rebuilt from the others: **70 of 82 fall inside** (85% against a nominal 80%),
-so the bands are if anything slightly too wide. The dashboard prints that number before it prints the
-board.
-
-## Farm economics that say what is at stake
-
-A pro-rata launch pays in proportion to the TVL held, so a position of `capital` on a protocol of `tvl`
-receives `capital / tvl` of a launch worth `multiple × tvl`: the payoff is `capital × multiple × growth ×
-maturity`. Capital is deposited, not spent, so the loss is bounded by gas:
+## Run it
 
 ```
-payoff    = capital × multiple × growth × maturity
-net       = payoff − gas
-breakeven = gas / (capital × growth × maturity)
-win_share = the share of the category's priced peers that price at 1× TVL or better
+mkdir -p out && node --experimental-strip-types main.ts --input ../input/snapshot.json --output out
 ```
 
-A row that needs 0.007× to repay its gas in a category where 0 of 3 peers ever reached 1× is a cheap
-ticket, not a good bet, and the drawer says so in that many words.
-
-## The board
-
-Wrapped, staked and bridged products of a token that already trades (WBTC, Coinbase Bridge, staked ETH
-derivatives) are not protocols awaiting a launch, so they are ranked out. The board covers all 40
-watchlist slugs and ranks 158 protocols on top of them, 198 rows in all.
-
-The dashboard is static, makes no network request and reads only the `data.js` `main.ts` writes beside it:
-the five-model comparison with its held-out error, a sortable and filterable board carrying each row's
-band, a full-page detail for every protocol that recomputes the derivation in front of the reader, prints
-the farm plan with its cost and time, and sets the row against its priced peers, a live-token view that
-shows the market cap over TVL the model is fitted on, and a model page that prints the arithmetic and all
-33 category medians the blend uses. Four screenshots: the board, a protocol page, the live-token view and
-the model.
-
-```sh
-mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input input/snapshot.json
-```
-
-MIT licensed.
+Node 22, standard library only. It writes `board.json`, `data.js`, the dashboard, the screenshots and
+`dossier.json` from the same functions, so the page and the board cannot disagree.
