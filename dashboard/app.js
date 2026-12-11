@@ -37,11 +37,11 @@
   const bestModel = D.validation.models[0];
   const worstModel = D.validation.models[D.validation.models.length - 1];
   const facts = [
-    ['odds held-out AUC', held.auc.toFixed(3), held.auc >= 0.7 ? 'good' : 'warn'],
-    ['same folds, linear AUC', D.odds.linear.auc.toFixed(3), ''],
-    ['refits behind both', `${held.folds}`, ''],
+    ['rows worth farming', `${D.verdicts.farm} of ${D.board_size}`, D.verdicts.farm > 0 ? 'good' : 'warn'],
+    ['shuffled-label AUC', D.tests.placebo.mean.toFixed(3), ''],
+    ['real held-out AUC', held.auc.toFixed(3), held.auc >= 0.7 ? 'good' : 'warn'],
+    ['walk-forward improvement', `${D.tests.walk.improvement.toFixed(2)}×`, 'good'],
     ['value model log MAE', bestModel ? bestModel.mae_log.toFixed(3) : '—', 'good'],
-    ['constant baseline', worstModel ? worstModel.mae_log.toFixed(3) : '—', ''],
     ['accounts closed', `${D.ledger.sum} / ${D.ledger.total}`, 'good'],
   ];
   $('facts').innerHTML = facts.map(([k, v, cls]) => `<div><dt>${esc(k)}</dt><dd class="${cls}">${esc(v)}</dd></div>`).join('');
@@ -55,8 +55,31 @@
     .join('');
   $('lnotes').innerHTML = LB.map((b) => `<li><span class="sw" style="background:${LCOLOR[b.key] ?? '#333'}"></span><b>${b.count}</b> ${esc(b.title)} <em>${esc(b.note)}</em></li>`).join('');
 
+  // ---------------------------------------------------------------- verdicts
+  const V = D.verdicts;
+  const vtotal = V.farm + V.marginal + V.skip;
+  $('vcheck').innerHTML = `<b>${V.farm}</b> farm · <b>${V.marginal}</b> marginal · <b>${V.skip}</b> skip of <b>${vtotal}</b>`;
+  const VCOLOR = { FARM: '#c2f24a', MARGINAL: '#f0b429', SKIP: '#54607a' };
+  const VNOTE = {
+    FARM: `nets at least ${money(D.verdict_basis.position_usd * 0.043 * (D.verdict_basis.hold_days / 365))} over the T-bill floor and launches more often than the board's middle row`,
+    MARGINAL: `clears the T-bill floor but launches less often than the board's middle row`,
+    SKIP: `does not clear its own gas, fee and T-bill floor at $1,000`,
+  };
+  $('vbars').innerHTML = ['FARM', 'MARGINAL', 'SKIP']
+    .filter((k) => ({ FARM: V.farm, MARGINAL: V.marginal, SKIP: V.skip })[k] > 0)
+    .map((k) => `<div class="vbar" title="${k}: ${({ FARM: V.farm, MARGINAL: V.marginal, SKIP: V.skip })[k]}"><i style="flex:${({ FARM: V.farm, MARGINAL: V.marginal, SKIP: V.skip })[k]};background:${VCOLOR[k]}"></i></div>`)
+    .join('');
+  $('vnotes').innerHTML = ['FARM', 'MARGINAL', 'SKIP']
+    .map((k) => `<li><span class="sw" style="background:${VCOLOR[k]}"></span><b>${({ FARM: V.farm, MARGINAL: V.marginal, SKIP: V.skip })[k]}</b> ${k.toLowerCase()} <em>${VNOTE[k]}</em></li>`)
+    .join('');
+  const farmRows = D.rows.filter((r) => r.econ.verdict === 'FARM');
+  const skipRows = D.rows.filter((r) => r.econ.verdict === 'SKIP');
+  $('vgap').innerHTML = farmRows.length === 0
+    ? 'No row clears both the T-bill floor and the board median; the top of this board is a marginal field, and the plan should say so.'
+    : `The ${V.farm} farm rows average a <b>${pct(farmRows.reduce((s, r) => s + r.econ.net_return, 0) / farmRows.length, 1)}</b> net return on the $1,000 if the token launches, the best of them pays $${Math.max(...farmRows.map((r) => r.econ.net_per_hour_usd)).toFixed(2)} an hour of keeper time: a receipt, priced honestly, not a job. The ${V.skip} skip rows are under their own gas and fee before the odds are even applied: on a protocol whose multiple is a hundredth of its TVL, $1,000 buys a launch that pays $11 and costs $9 to take out. <b>The verdict is not the rank</b> — a row at rank 2 can be marginal while one at rank 40 is a farm.`;
+
   // ---------------------------------------------------------------- tabs
-  const panels = { board: 'panel-board', model: 'panel-model', odds: 'panel-odds', live: 'panel-live', method: 'panel-method' };
+  const panels = { board: 'panel-board', econ: 'panel-econ', model: 'panel-model', odds: 'panel-odds', live: 'panel-live', method: 'panel-method' };
   for (const btn of document.querySelectorAll('.tabs button')) {
     btn.addEventListener('click', () => {
       for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
@@ -90,11 +113,12 @@
     });
   }
 
-  const numeric = new Set(['rank', 'tvl_usd', 'odds', 'multiple', 'value_if_launches_usd', 'implied_value_usd', 'position_expected_usd', 'age_days']);
+  const flat = (r, key) => (key.includes('.') ? key.split('.').reduce((o, k) => (o === null || o === undefined ? undefined : o[k]), r) : r[key]);
+  const numeric = new Set(['rank', 'tvl_usd', 'odds', 'multiple', 'value_if_launches_usd', 'implied_value_usd', 'position_expected_usd', 'age_days', 'econ.net_usd', 'econ.net_per_hour_usd']);
   function sortRows(list) {
     return list.slice().sort((a, b) => {
-      const x = a[sortKey];
-      const y = b[sortKey];
+      const x = flat(a, sortKey);
+      const y = flat(b, sortKey);
       if (numeric.has(sortKey)) {
         const xv = x === null || x === undefined ? -1 : x;
         const yv = y === null || y === undefined ? -1 : y;
@@ -108,6 +132,7 @@
     const list = sortRows(filtered());
     const maxOdds = Math.max(0.01, ...rows.map((r) => r.odds));
     const maxVal = Math.max(1, ...rows.map((r) => r.implied_value_usd));
+    const maxNet = Math.max(1, ...rows.map((r) => r.econ.net_usd));
     $('bcount').textContent = `${list.length} of ${rows.length} rows`;
     $('rows').innerHTML = list
       .map(
@@ -119,10 +144,10 @@
           <td class="num">${money(r.tvl_usd)}</td>
           <td class="num"><span class="odds ${r.odds >= 0.6 ? 'hi' : ''}">${pct(r.odds)}</span><div class="bar"><i style="width:${Math.round((r.odds / maxOdds) * 100)}%"></i></div></td>
           <td class="num mult">${r.multiple.toFixed(3)}×</td>
-          <td class="num">${money(r.value_if_launches_usd)}</td>
           <td class="num value">${money(r.implied_value_usd)}<div class="bar val"><i style="width:${Math.max(2, Math.round((r.implied_value_usd / maxVal) * 100))}%"></i></div></td>
-          <td class="num dim">${money(r.position_expected_usd)}</td>
-          <td class="num dim">${r.age_days === null ? '—' : `${Math.round(r.age_days / 30)}mo`}</td>
+          <td class="num"><span class="verdict ${r.econ.verdict.toLowerCase()}">${r.econ.verdict}</span></td>
+          <td class="num">${money(r.econ.net_usd)}<div class="bar net"><i style="width:${Math.max(2, Math.round((r.econ.net_usd / maxNet) * 100))}%"></i></div></td>
+          <td class="num dim">${r.econ.net_per_hour_usd < 0.01 ? '&lt;$0.01' : `$${r.econ.net_per_hour_usd.toFixed(2)}`}</td>
         </tr>`,
       )
       .join('');
@@ -169,14 +194,25 @@
         <div class="dval"><div class="k">Multiple</div><div class="v">${r.multiple.toFixed(3)}×</div></div>
         <div class="dval"><div class="k">Value band</div><div class="v">${money(r.value_p10_usd)}–${money(r.value_p90_usd)}</div></div>
         <div class="dval"><div class="k">TVL</div><div class="v">${money(r.tvl_usd)}</div></div>
-        <div class="dval"><div class="k">$1K position</div><div class="v">${money(r.position_payout_usd)} if it launches · ${money(r.position_expected_usd)} expected</div></div>
       </div>
       <p class="muted small">
         ${cat
           ? `Priced in <strong>${esc(cat.category)}</strong> with ${cat.peers} priced peer${cat.peers === 1 ? '' : 's'}: median ${cat.median.toFixed(3)}×, centre ${cat.used.toFixed(3)}×, sigma ${cat.sigma.toFixed(2)} log units, an 80% band ${cat.dispersion.toFixed(0)}× wide. The category's own protocols answer "has a token" ${pct(cat.rate_yes)} of the time.`
           : `No priced peer in this category, so the multiple comes from the size curve alone.`}
       </p>
-      <h2 class="small" style="margin-top:24px">Farm route — what a keeper would do, in order</h2>
+      <h2 class="small" style="margin-top:24px">The economics behind the row's verdict</h2>
+      <div class="dvalues">
+        <div class="dval wide"><div class="k">Verdict at $1,000 and ${r.econ.hold_days} days</div><div class="v"><span class="verdict ${r.econ.verdict.toLowerCase()}">${r.econ.verdict}</span></div></div>
+        <div class="dval"><div class="k">Gross if it launches</div><div class="v">${money(r.econ.gross_usd)}</div></div>
+        <div class="dval"><div class="k">Gas, in and out</div><div class="v">${money(r.econ.gas_usd)}</div></div>
+        <div class="dval"><div class="k">Route fee</div><div class="v">${money(r.econ.fee_usd)}</div></div>
+        <div class="dval"><div class="k">Net</div><div class="v value">${money(r.econ.net_usd)}</div></div>
+        <div class="dval"><div class="k">Expected</div><div class="v">${money(r.econ.expected_usd)}</div></div>
+        <div class="dval"><div class="k">Net per hour</div><div class="v">${r.econ.net_per_hour_usd < 0.01 ? '&lt;$0.01' : `$${r.econ.net_per_hour_usd.toFixed(2)}`}</div></div>
+        <div class="dval"><div class="k">T-bill floor</div><div class="v">${money(r.econ.hurdle_usd)}</div></div>
+      </div>
+      <p class="muted small">${esc(r.econ.why)}. The route pays ${r.econ.fee_bps} bps: ${esc(r.econ.fee_why)}.</p>
+      <h2 class="small" style="margin-top:24px">What a keeper would do, in order</h2>
       <ol class="steps">${r.farm_steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
     `;
     $('detail').hidden = false;
@@ -304,6 +340,71 @@
     rates.map((c) => `<tr><td>${esc(c.category)}</td><td class="num">${c.peers}</td><td class="num">${Math.round(c.rate_yes * c.peers)}</td><td class="num">${pct(c.rate_yes)}</td></tr>`).join('') +
     `</tbody>`;
 
+  // ---------------------------------------------------------------- econ panel
+  const B = D.verdict_basis;
+  $('ehold').textContent = B.hold_days;
+  $('erate').textContent = `${(B.treasury_annual * 100).toFixed(2)}%`;
+  $('ehurdle').textContent = money(B.position_usd * B.treasury_annual * (B.hold_days / 365));
+  $('ebasis').innerHTML = `A row below the field's ${Math.round(B.field_rate * 100)}% answer rate and below the board's median odds is not a farm, whatever its multiple says.`;
+
+  // the three costs, taken from the rows themselves so the table cannot drift from the board
+  {
+    const byChain = new Map();
+    for (const r of D.rows) {
+      const c = r.chains[0] ?? 'other';
+      if (!byChain.has(c)) byChain.set(c, r.econ.gas_usd);
+    }
+    const fees = new Map();
+    for (const r of D.rows) {
+      const k = `${r.econ.fee_bps} bps`;
+      if (!fees.has(k)) fees.set(k, r.econ.fee_why);
+    }
+    $('costtable').innerHTML =
+      `<tr><th>Cost</th><th class="num">Per $1,000</th><th>Why</th></tr>` +
+      `<tr><td>${esc(B.hold_days)} days of T-bills, forgone</td><td class="num">${money(B.position_usd * B.treasury_annual * (B.hold_days / 365))}</td><td class="muted">the floor a farm has to beat</td></tr>` +
+      [...fees.entries()].sort((a, b) => parseInt(b[0]) - parseInt(a[0])).map(([k, why]) => `<tr><td>route fee, ${esc(k)}</td><td class="num">${money((B.position_usd * parseInt(k) * 2) / 1e4)}</td><td class="muted">${esc(why)}</td></tr>`).join('') +
+      [...byChain.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([c, g]) => `<tr><td>gas on ${esc(c)}, in and out</td><td class="num">${money(g)}</td><td class="muted">the chain's own gas at each side's transaction</td></tr>`).join('');
+  }
+
+  // median net per hour by category
+  {
+    const byCat = new Map();
+    for (const r of D.rows) {
+      const c = r.category ?? 'Uncategorised';
+      const l = byCat.get(c) ?? [];
+      l.push(r.econ.net_per_hour_usd);
+      byCat.set(c, l);
+    }
+    const list = [...byCat.entries()].map(([c, v]) => [c, median(v), v.length]).sort((a, b) => b[1] - a[1]);
+    $('perhour').innerHTML =
+      `<tr><th>Category</th><th class="num">Median $/hour</th><th class="num">Rows</th></tr>` +
+      list.slice(0, 10).map(([c, m, n]) => `<tr><td>${esc(c)}</td><td class="num ${m > 0 ? 'value' : 'dim'}">${m < 0.01 ? '&lt;$0.01' : `$${m.toFixed(2)}`}</td><td class="num dim">${n}</td></tr>`).join('');
+  }
+
+  {
+    const sortE = D.rows.slice().sort((a, b) => b.econ.net_usd - a.econ.net_usd);
+    $('ecorows').innerHTML =
+      `<thead><tr><th>#</th><th>Protocol</th><th>Category</th><th class="num">$1K gross</th><th class="num">Gas</th><th class="num">Fee</th><th class="num">Net</th><th class="num">Expected</th><th class="num">$/hour</th><th class="num">Verdict</th><th>Why</th></tr></thead><tbody>` +
+      sortE.slice(0, 25).map((r) => `<tr><td class="num dim">${r.rank}</td><td class="name">${esc(r.name)}</td><td class="dim">${esc(r.category ?? '—')}</td><td class="num">${money(r.econ.gross_usd)}</td><td class="num dim">${money(r.econ.gas_usd)}</td><td class="num dim">${money(r.econ.fee_usd)}</td><td class="num value">${money(r.econ.net_usd)}</td><td class="num">${money(r.econ.expected_usd)}</td><td class="num dim">${r.econ.net_per_hour_usd < 0.01 ? '&lt;$0.01' : `$${r.econ.net_per_hour_usd.toFixed(2)}`}</td><td class="num"><span class="verdict ${r.econ.verdict.toLowerCase()}">${r.econ.verdict}</span></td><td class="dim small">${esc(r.econ.why)}</td></tr>`).join('') +
+      `</tbody>`;
+  }
+
+  // ---------------------------------------------------------------- tests
+  const T = D.tests;
+  $('placebofacts').innerHTML = [
+    ['real held-out AUC', held.auc.toFixed(3)],
+    ['shuffled-label AUC', T.placebo.mean.toFixed(3)],
+    ['shuffled sd', T.placebo.sd.toFixed(3)],
+    ['gap', `+${(held.auc - T.placebo.mean).toFixed(3)}`],
+    ['shuffles', T.placebo.draws],
+  ].map(([k, v]) => `<div><dt>${esc(k)}</dt><dd class="${k === 'gap' ? 'good' : ''}">${esc(v)}</dd></div>`).join('');
+  $('walkfacts').innerHTML = [
+    ['peers priced forward', T.walk.rows],
+    ['walk-forward log MAE', T.walk.walk_mae_log.toFixed(3)],
+    ['constant log MAE', T.walk.constant_mae_log.toFixed(3)],
+    ['improvement', `${T.walk.improvement.toFixed(2)}×`],
+  ].map(([k, v]) => `<div><dt>${esc(k)}</dt><dd class="${k === 'improvement' ? 'good' : ''}">${esc(v)}</dd></div>`).join('');
+
   // ---------------------------------------------------------------- live panel
   $('live').innerHTML =
     `<thead><tr><th>Protocol</th><th>Category</th><th class="num">Market cap</th><th class="num">TVL</th><th class="num">Multiple</th></tr></thead><tbody>` +
@@ -322,6 +423,8 @@
   $('mrows').textContent = D.board_size;
   $('mwatch').textContent = D.watchlist_size;
   $('mledger').textContent = D.ledger.sum;
+  $('mhold').textContent = D.verdict_basis.hold_days;
+  $('mrate').textContent = `${(D.verdict_basis.treasury_annual * 100).toFixed(2)}%`;
 
   drawBoard();
 })();

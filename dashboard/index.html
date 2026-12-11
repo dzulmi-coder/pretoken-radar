@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Radar — 758 protocols accounted, 198 ranked by the token's implied cap</title>
+<title>Token Radar — which protocols to farm, at what net per hour, and 758 accounted for</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -20,15 +20,26 @@
 
   <section class="lede">
     <div>
-      <p class="kicker">Pre-token protocols on DefiLlama, <span id="lede-count"></span> ranked of 758</p>
+      <p class="kicker">Pre-token protocols on DefiLlama, <span id="lede-count"></span> ranked of 758, each with a verdict</p>
       <p class="lede-body">
-        Each row is ranked by <strong>what its token would be worth if it launched today</strong>: the market's own
-        price per dollar of TVL at that size and category, times this protocol's TVL, times the measured odds a token
-        ever appears. A massive vault with thin odds and a smaller one the field expects to launch trade places on
-        this board, and the second column prices a $1,000 keeper position so the two claims are both visible.
+        Every row is costed at <strong>$1,000 for 45 days</strong>: what the position pays if the token launches at
+        the market's multiple for its size and category, less the chain's own gas and the route's fee, times the
+        measured odds a token ever appears, divided by the keeper's hours, against what the same $1,000 earns in
+        T-bills. The verdict is a call on that comparison — <em>farm</em>, <em>marginal</em> or <em>skip</em> — and the
+        number behind it is printed beside it, so a reader can disagree with the call rather than with a slogan.
       </p>
     </div>
     <dl class="facts" id="facts"></dl>
+  </section>
+
+  <section class="panel verdicts" id="panel-verdicts">
+    <div class="vh">
+      <h2 class="small">Where the money is, at $1,000 and 45 days</h2>
+      <span class="vcheck" id="vcheck"></span>
+    </div>
+    <div class="vbars" id="vbars"></div>
+    <ul class="vnotes" id="vnotes"></ul>
+    <p class="muted small" id="vgap"></p>
   </section>
 
   <section class="panel ledger" id="panel-ledger">
@@ -42,6 +53,7 @@
 
   <nav class="tabs" role="tablist">
     <button role="tab" aria-selected="true" data-tab="board">Board</button>
+    <button role="tab" aria-selected="false" data-tab="econ">Farm economics</button>
     <button role="tab" aria-selected="false" data-tab="model">Value model</button>
     <button role="tab" aria-selected="false" data-tab="odds">Launch odds</button>
     <button role="tab" aria-selected="false" data-tab="live">Priced peers</button>
@@ -73,16 +85,45 @@
             <th data-sort="tvl_usd" class="num">TVL</th>
             <th data-sort="odds" class="num">Launch odds</th>
             <th data-sort="multiple" class="num">Multiple</th>
-            <th data-sort="value_if_launches_usd" class="num">Token if it launches</th>
             <th data-sort="implied_value_usd" class="num">Implied cap</th>
-            <th data-sort="position_expected_usd" class="num">$1K position</th>
-            <th data-sort="age_days" class="num">Age</th>
+            <th data-sort="verdict" class="num">Verdict</th>
+            <th data-sort="econ.net_usd" class="num">$1K net if it launches</th>
+            <th data-sort="econ.net_per_hour_usd" class="num">$/hour</th>
           </tr>
         </thead>
         <tbody id="rows"></tbody>
       </table>
     </div>
-    <p class="toggle-note">Implied cap = TVL × multiple × growth × maturity × odds: what the field pays for a protocol of this size and shape, scaled by the chance the token exists. $1K position = the same at a $1,000 deposit. Click a row for its farm route and both intervals.</p>
+    <p class="toggle-note">Implied cap = TVL × multiple × growth × maturity × odds; the cap if it launches at all is on the row's detail. $1K net = the position's payout at that multiple, less chain gas both ways and the route's own fee. $/hour = the expected net divided by 45 days of hold and the route's setup time. Verdict compares that to the T-bill floor and to the board's own median odds. Click a row for its costed route.</p>
+  </section>
+
+
+  <section class="panel hidden" id="panel-econ">
+    <h2>What a keeper nets, and why the call is a call</h2>
+    <p class="muted">Each row is a <strong>$1,000 position held <span id="ehold"></span> days</strong>. The payout at the
+      row's multiple is a market number; the gas is the chain's own and the fee is the route's, both taken off before
+      anything is called a return. What is left is compared to the T-bill floor, then to the board's own median odds:
+      a row that clears the floor but launches less often than the middle row is <em>marginal</em>, not a farm.</p>
+    <div class="grid2">
+      <div>
+        <h2 class="small">The three costs, and the one that never lies</h2>
+        <table class="mini" id="costtable"></table>
+        <p class="muted small">Gas is per chain, in and out, and charged to every row on it. The route fee is 0 bps where
+          the position is a deposit or a stake that pays no pool fee, and 40–60 bps where the route turns volume over
+          a pool. A plan that charges gas but not the pool fee has costed half the trade.</p>
+      </div>
+      <div>
+        <h2 class="small">Net per hour by category</h2>
+        <p class="muted small">The median expected net divided by the hours of the window, per category, so a reader can
+          see which parts of the field pay for the keeper's time and which do not.</p>
+        <table class="mini" id="perhour"></table>
+      </div>
+    </div>
+    <h2>The T-bill floor</h2>
+    <p class="muted">$1,000 earns <span id="ehurdle"></span> in T-bills over the same window at
+      <span id="erate"></span>. A row under that line is not an investment; it is a hobby with a transaction hash.
+      <span id="ebasis"></span></p>
+    <div class="tablewrap"><table id="ecorows"></table></div>
   </section>
 
   <section class="panel hidden" id="panel-model">
@@ -147,6 +188,23 @@
           the rest carried it.</p>
       </div>
     </div>
+    <h2>Two tests that are not measures of the model's own fit</h2>
+    <div class="grid2">
+      <div>
+        <h2 class="small">Placebo: shuffle the labels and refit</h2>
+        <dl class="facts" id="placebofacts"></dl>
+        <p class="muted small">The launch labels are shuffled at random and the whole fit rerun. A model that reads the
+          record lands near 0.5 because there is nothing left to find; one that leaked a label into a feature would
+          stay high. The real AUC has to sit far outside the shuffled spread's top.</p>
+      </div>
+      <div>
+        <h2 class="small">Walk-forward: price each peer from its past only</h2>
+        <dl class="facts" id="walkfacts"></dl>
+        <p class="muted small">Priced peers are ordered by the date their record begins, and each is priced from the
+          peers whose record began earlier. No fit sees a peer it is asked about and none sees a later one, which is
+          what a reader would actually have had at the time.</p>
+      </div>
+    </div>
     <h2>Answer rate by category</h2>
     <p class="muted">The chair is empty in some categories and full in others; that is most of what the trees learn.</p>
     <div class="tablewrap short"><table id="rates"></table></div>
@@ -161,7 +219,8 @@
 
   <section class="panel hidden" id="panel-method">
     <h2>What is measured, and what it costs to be wrong</h2>
-    <p>Two models, both fitted on the sealed snapshot and both checked on rows they never saw.</p>
+    <p>Two models, both fitted on the sealed snapshot and both checked on rows they never saw, then two tests that
+      are not measures of their own fit: a shuffled-label placebo and a walk-forward price.</p>
     <ol class="method">
       <li><strong>Value.</strong> <code>ln(mcap/tvl)</code> per priced peer is regressed on <code>ln(tvl)</code>. The
         slope on this snapshot is <span id="mslope"></span> with <span id="mr2"></span> of the variance. A protocol's
@@ -171,10 +230,13 @@
       <li><strong>Odds.</strong> Gradient-boosted trees on nine record features, a fixed seed and a fixed split search,
         so the trees are reproducible byte for byte. Held-out AUC <span id="mauc"></span>, Brier
         <span id="mbrier"></span>, from <span id="mfolds"></span> refits.</li>
-      <li><strong>Rank.</strong> <code>TVL × multiple × growth × maturity × odds</code>, the token's implied market cap.
-        A second column prices a $1,000 keeper position, which is the same ordering divided by TVL.</li>
+      <li><strong>Rank.</strong> <code>TVL × multiple × growth × maturity × odds</code>, the token's implied market cap.</li>
+      <li><strong>Verdict.</strong> The row is costed at $1,000 for <span id="mhold"></span> days. Gross at the multiple,
+        less the chain's own gas in and out and the route's fee, floored at zero, times the odds, is <em>expected</em>.
+        Under the T-bill floor at <span id="mrate"></span> is a skip; over it but under the board's median odds is
+        marginal; over both is a farm. The three numbers and the reason print on the row, so the call can be argued with.</li>
       <li><strong>What the band does not say.</strong> It is the model's error on protocols like the row, not a
-        promise about the row. A 236× band on a thin category means the category has three peers, not that the
+        promise about the row. A 502× band on a category with one peer means the category has one peer, not that the
         protocol is a coin flip.</li>
     </ol>
     <p class="muted">Snapshot <span id="msource"></span>, floor <span id="mfloor"></span>, <span id="mrows"></span>

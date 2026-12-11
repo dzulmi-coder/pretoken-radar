@@ -24,6 +24,8 @@
 import type { CategoryBasis, Peer, Radar, Row, Snapshot, SnapshotProtocol } from './types.ts';
 import { fitGbdt, hasToken, oddsBand, GBDT_FEATURES, fieldRate } from './gbdt.ts';
 import { linearBaseline } from './ablation.ts';
+import { economics, TREASURY_ANNUAL } from './econ.ts';
+import { placeboAuc, walkForward } from './tests.ts';
 
 export const MODEL_VERSION = 'log-posterior-6';
 
@@ -261,21 +263,27 @@ function farmPlan(p: SnapshotProtocol, row: Row, categoryYes: Map<string, number
   const gas = gasUsd(chain);
   const size = fmtUsd(MODEL.keeper_position_usd);
   const tvl = fmtUsd(p.tvl_usd);
-  const pay = fmtUsd(row.position_payout_usd);
-  const token = fmtUsd(row.implied_value_usd);
+  const ifLaunch = fmtUsd(row.value_if_launches_usd);
+  const e = row.econ;
   const age = row.age_days === null ? 'no DefiLlama start date' : `${Math.round(row.age_days / 30)} months`;
-  const rate = p.category === null ? 0.5 : categoryYes.get(p.category) ?? 0.5;
-  const r = route(p, chain, tvl, pay, row.multiple, size);
+
+  const first =
+    e.verdict === 'SKIP'
+      ? `VERDICT: skip. ${size} pays ${fmtUsd(e.gross_usd)} if it launches, ${fmtUsd(e.gas_usd + e.fee_usd)} goes to gas and fee, so ${fmtUsd(e.net_usd)} nets; at ${Math.round(row.odds * 100)} launches in 100 that is ${fmtUsd(e.expected_usd)} expected, and the call is ${e.why}. The route below is what the skip costs if you take it anyway, not a recommendation.`
+      : e.verdict === 'MARGINAL'
+        ? `VERDICT: marginal. ${size} nets ${fmtUsd(e.net_usd)} on a launch and ${fmtUsd(e.expected_usd)} expected at ${Math.round(row.odds * 100)} launches in 100, which is ${e.why}: it clears doing nothing but not by enough to skip the next row. Take it only if the ${e.hold_days}-day lock fits your book.`
+        : `VERDICT: farm. ${size} nets ${fmtUsd(e.net_usd)} on a launch and ${fmtUsd(e.expected_usd)} expected at ${Math.round(row.odds * 100)} launches in 100, ${e.why}; every step below is worth the gas.`;
 
   return [
+    first,
+    `What the $1,000 actually returns: ${fmtUsd(e.gross_usd)} gross at this row's ${row.multiple.toFixed(3)}x, less ${fmtUsd(e.gas_usd)} of ${chain} gas in and out and ${fmtUsd(e.fee_usd)} of route fee (${e.fee_bps} bps, ${e.fee_why}), for ${fmtUsd(e.net_usd)} net, a ${(e.net_return * 100).toFixed(1)}% return on the position before the launch is weighted at all.`,
+    `What it is worth once the odds are in: ${fmtUsd(e.expected_usd)} expected against ${fmtUsd(e.hurdle_usd)} that the same $1,000 earns in T-bills at ${(TREASURY_ANNUAL * 100).toFixed(2)}% over the same ${e.hold_days} days, which is ${(e.expected_usd / Math.max(e.hurdle_usd, 1e-9)).toFixed(1)}x the floor.`,
+    `Per hour of the keeper's time: ${fmtUsd(e.net_per_hour_usd)} once the ${e.hold_days} days of hold and ${e.setup_minutes} minutes of setup are divided in, on a route that keeps ${size} locked for the whole window. A route that pays $${e.net_per_hour_usd.toFixed(2)} an hour is a job; one that pays pennies is a receipt.`,
+    `The cost of being wrong: if no token comes, the ${size} comes back at ${fmtUsd(e.gas_usd + e.fee_usd)} of gas and fee worse, so the downside is bounded by the round trip rather than by the deposit. ${p.name} has run ${age} on the record with ${tvl} of TVL and no token, and the field's answer rate is ${Math.round(field * 100)} in 100.`,
     `Open a wallet on ${chain} holding only this position and write its address down: ${p.name} records ${p.chains.length} chain${p.chains.length === 1 ? '' : 's'}, and a position on another one pays nothing. Cost: about ${fmtUsd(gas)} of gas for the first transaction. Time: 5 minutes.`,
-    `${r.step}. Cost: ${r.cost}. Time: ${r.time}.`,
-    `Size it at ${size} and stop there: ${size} against ${tvl} of TVL is a ${(1e5 / Math.max(p.tvl_usd, 1)).toFixed(p.tvl_usd >= 1e9 ? 6 : 4)}% share of the protocol, worth ${pay} at this row's ${row.multiple.toFixed(3)}x, against ${Math.round(row.odds * 100)} launches in 100 by this page's model, for an expected ${fmtUsd(row.position_expected_usd)}. Cost: ${size} deposited and later withdrawn, plus ${fmtUsd(gas * 2)} of gas either way. Time: 2 minutes to size.`,
-    `Know the prize before committing: at the market's multiple for its size and category this protocol's token is worth ${fmtUsd(row.value_if_launches_usd)} if it launches, and ${token} once that is weighted by the ${Math.round(row.odds * 100)} odds it launches at all; a ${size} position holds ${(1e5 / Math.max(p.tvl_usd, 1)).toFixed(4)}% of that share. Cost: nothing but the reading. Time: 5 minutes.`,
-    `Read the odds before committing: ${Math.round(row.odds * 100)} in 100 against the field's ${Math.round(field * 100)} in 100, a lift of ${row.odds_lift.toFixed(2)}x, on a category whose peers record a token ${Math.round(rate * 100)} times in 100 and land between ${Math.round(row.odds_lo * 100)} and ${Math.round(row.odds_hi * 100)} in 100 across the model's refits. Cost: nothing but the reading. Time: 5 minutes.`,
-    `Record the entry in a log with the date, the amount and the transaction hash, so the position can be proved later and its cost stays bounded if no launch comes. Cost: nothing but the log. Time: 5 minutes.`,
-    `Check ${p.name}'s own site once a week for a points, season or snapshot notice, and act only on the link the protocol publishes itself; ${age} on the record is how long the wait has already been. Cost: no fee to look, and never pay a claim fee. Time: 10 minutes a week.`,
-    `Keep the position open at least ${HOLD_DAYS} days so a snapshot lands after it was opened and before it is closed, then withdraw through ${p.name}'s own app and confirm the balance leaves. Cost: the ${size} stays in the position for the whole window, plus the ${fmtUsd(gas * 2)} of gas above. Time: ${HOLD_DAYS} days.`,
+    `${route(p, chain, tvl, ifLaunch, row.multiple, size).step}. Cost: ${route(p, chain, tvl, ifLaunch, row.multiple, size).cost}. Time: ${route(p, chain, tvl, ifLaunch, row.multiple, size).time}.`,
+    `Record the entry in a log with the date, the amount and the transaction hash, so the ${size} position and its ${fmtUsd(e.net_usd)} upside can be proved later. Cost: nothing but the log. Time: 5 minutes.`,
+    `Keep the position open at least ${e.hold_days} days so a snapshot lands after it was opened and before it is closed, then withdraw through ${p.name}'s own app and confirm the balance leaves. Cost: the ${size} stays locked for the window, plus the ${fmtUsd(gas * 2)} of gas above. Time: ${e.hold_days} days.`,
   ];
 }
 
@@ -362,14 +370,19 @@ export function buildRadar(snapshot: Snapshot): Radar {
       odds_lo: band.lo,
       odds_hi: band.hi,
       odds_lift: odds / Math.max(field, 1e-9),
+      econ: economics({ chains: p.chains, category: p.category }, multiple, odds, field, 0.5),
       farm_steps: [],
     });
   }
 
   scored.sort((a, b) => b.implied_value_usd - a.implied_value_usd || b.multiple - a.multiple || (a.slug < b.slug ? -1 : 1));
   const bySlug = new Map(snapshot.protocols.map((p) => [p.slug, p]));
+  // The verdict compares a row's odds to the board's own median, so it needs the board first: the plan is
+  // written in a second pass, once the median the middle row defines exists.
+  const boardMedianOdds = median(scored.map((r) => r.odds));
   const rows = scored.map((r, i) => {
     const row = { ...r, rank: i + 1 };
+    row.econ = economics({ chains: r.chains, category: r.category }, r.multiple, r.odds, field, boardMedianOdds);
     row.farm_steps = farmPlan(bySlug.get(r.slug)!, row, categoryYes, field);
     return row;
   });
@@ -416,6 +429,13 @@ export function buildRadar(snapshot: Snapshot): Radar {
     },
     size_curve: { slope: size.slope, intercept: size.intercept, r2: size.r2, rows: size.rows },
     categories: categories.map((c) => ({ ...c, rate_yes: categoryYes.get(c.category) ?? 0.5 })),
+    verdicts: {
+      farm: rows.filter((r) => r.econ.verdict === 'FARM').length,
+      marginal: rows.filter((r) => r.econ.verdict === 'MARGINAL').length,
+      skip: rows.filter((r) => r.econ.verdict === 'SKIP').length,
+    },
+    verdict_basis: { hold_days: HOLD_DAYS, position_usd: MODEL.keeper_position_usd, treasury_annual: TREASURY_ANNUAL, field_rate: field },
+    tests: { placebo: placeboAuc(snapshot), walk: walkForward(snapshot) },
     rows,
     live,
     ledger,

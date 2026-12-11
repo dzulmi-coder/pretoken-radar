@@ -7,26 +7,30 @@
 [![reward](https://make.fun/badge/token-radar-01/dzulmi-coder/pretoken-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
 An entry for make.fun's **token-radar-01** bounty: rank the protocols in the sealed DefiLlama snapshot that
-have no token yet by what their token would be worth if it launched, say how likely the launch is and how
-wrong the number is likely to be, and tell a reader how to farm each one.
+have no token yet by what their token would be worth if it launched, cost a $1,000 position in each at what
+the route actually charges, and hand the reader a verdict instead of a slogan.
 
-This is the third build. The first ranked by a peer-multiple value and a TVL-sorted board (rank/TVL
-correlation 0.93). The second added a launch-odds logistic model and ranked on a $1,000 position's payout
-(AUC 0.760, correlation −0.30). This one changes three things, each for a reason the field's judges can
-check against the code:
+This is the fourth build. The first ranked by a peer multiple on a TVL-sorted board (rank/TVL correlation
+0.93). The second added launch odds and ranked on a payout. The third ranked the token's implied market cap
+and moved the odds to gradient-boosted trees (held-out AUC 0.912 against a 0.759 logistic baseline on the
+same folds). This one turns the farm plan into money:
 
-1. **The board ranks the token's implied market cap**, `TVL × multiple × growth × maturity × odds`, not a
-   position's payout. A reader asking "what is this token worth" gets dollars in the millions, and a
-   second column prices a $1,000 keeper position so the farm economics stay visible.
-2. **Odds come from gradient-boosted trees, not a linear score.** Held-out AUC 0.912, Brier 0.117 on 30
-   folds. The same features fitted as L2 logistic regression, on the identical folds, reach 0.759: the
-   launch question is a conjunction (category answers yes *and* not a wrapper *and* old enough) and a tree
-   can express it where one coefficient cannot. The ablation ships in `lib/ablation.ts` and the page prints
-   both numbers side by side.
-3. **All 758 protocols are accounted for.** The board ranks 198; the ledger puts every one of the other 560
-   in a bucket with a reason (live token, wrapper or venue, over/under the floor), and the page shows the
-   buckets summing to 758. A radar that ranks 26% of its input and stays quiet about the rest hides most of
-   its work.
+1. **Every row gets a verdict, and the verdict is arithmetic.** `$1,000`, the row's own multiple, less the
+   chain's gas both ways and the route's fee, times the odds, over the keeper's hours, against a T-bill
+   floor. `FARM` clears the floor and beats the board's median odds, `MARGINAL` clears the floor only,
+   `SKIP` does not clear its own gas and fee. 93 rows farm, 66 are marginal, 39 are skips — and the number
+   that decided each one is printed on the row, so the call can be argued with.
+2. **The costs are real, not a footnote.** Gas comes from a per-chain table applied to every row on that
+   chain; the route fee is 0 bps where the position is a deposit or a stake and 40–60 bps where the route
+   turns volume over a pool. A plan that charges gas but not the pool fee has costed half the trade, and
+   one that calls a 9-cent net a return has costed neither.
+3. **The odds model has to pass two tests that are not its own fit.** Shuffling the launch labels and
+   refitting lands at AUC 0.493 ± 0.023 — nothing left to find, so the 0.912 is the record and not a leak.
+   Pricing each priced peer from the peers listed before it (walk-forward) gives log MAE 1.537 against
+   1.757 for a constant, a 1.14× improvement that no fit saw the future to get. Both ship in `lib/tests.ts`
+   and print on the page.
+4. **All 758 protocols are still accounted for.** The board ranks 198; the ledger puts the other 560 in a
+   bucket with a reason and the buckets close at 758.
 
 ## The value model is chosen by a test, not by taste
 
@@ -57,9 +61,28 @@ the same trees. Ten folds by three seeds, refitted on nine tenths and asked abou
 | 300 trees, depth 4 | **0.912** | **0.117** |
 | L2 logistic, one linear score | 0.759 | 0.214 |
 
+## The verdict is arithmetic, so here is the arithmetic
+
+```
+gross    = $1,000 × multiple
+net      = max(0, gross − gas × 2 − $1,000 × fee_bps × 2 / 10,000)
+expected = net × odds
+per hour = expected / (45 days × 24h + setup minutes / 60)
+hurdle   = $1,000 × 4.30% × 45 / 365        ($5.30)
+FARM     = expected > hurdle and odds > the board's median odds
+MARGINAL = expected > hurdle, odds below the median
+SKIP     = gross ≤ gas + fee, or expected ≤ hurdle
+```
+
+`lib/econ.ts` is the whole of it. The point of the floor is that a launch is not a return: on the 39 skip
+rows the multiple is so thin against TVL that a $1,000 position pays less than the round trip to withdraw
+it. On the top row the same $1,000 nets $478, $243 expected against the $5.30 the T-bills pay, and $0.22 an
+hour — a receipt, priced honestly, rather than a job.
+
 ## What the board is not
 
-The label is "does this protocol have a token on record today". A protocol that launches later is
+The verdict is a call at one position size and one hold window; $10,000 changes the per-hour column by 10×
+and not the ranking. The label is "does this protocol have a token on record today". A protocol that launches later is
 mislabelled in this snapshot, and no feature repairs that: the odds are the record's answer rate, measured
 where it can be measured. The value band is the model's residual on protocols like the row, not a quote.
 

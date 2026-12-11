@@ -87,7 +87,28 @@ export interface Row {
   odds_lo: number;
   odds_hi: number;
   odds_lift: number;
+  /** What a $1,000 position nets after gas and fee, and whether that beats doing nothing. */
+  econ: RowEcon;
   farm_steps: string[];
+}
+
+/** The economics of the row's route, at the $1,000 every row is costed at (econ.ts). */
+export interface RowEcon {
+  position_usd: number;
+  gross_usd: number;
+  gas_usd: number;
+  fee_usd: number;
+  fee_bps: number;
+  fee_why: string;
+  net_usd: number;
+  expected_usd: number;
+  hold_days: number;
+  setup_minutes: number;
+  net_per_hour_usd: number;
+  hurdle_usd: number;
+  net_return: number;
+  verdict: 'FARM' | 'MARGINAL' | 'SKIP';
+  why: string;
 }
 
 export interface LiveRow {
@@ -127,6 +148,14 @@ export interface Radar {
   validation: { rows: number; models: { key: string; title: string; mae_log: number; within_2x: number }[] };
   size_curve: { slope: number; intercept: number; r2: number; rows: number };
   categories: (CategoryBasis & { rate_yes: number })[];
+  /** How many rows each verdict covers, so the page can print the split it acts on. */
+  verdicts: { farm: number; marginal: number; skip: number };
+  verdict_basis: { hold_days: number; position_usd: number; treasury_annual: number; field_rate: number };
+  /** Tests that are not measures of the model's own fit: a shuffled-label placebo and a walk-forward value. */
+  tests: {
+    placebo: { mean: number; sd: number; draws: number };
+    walk: { rows: number; walk_mae_log: number; constant_mae_log: number; improvement: number };
+  };
   rows: Row[];
   live: LiveRow[];
   ledger: Ledger;
