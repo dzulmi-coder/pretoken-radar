@@ -26,6 +26,7 @@ import { fitGbdt, hasToken, oddsBand, GBDT_FEATURES, fieldRate } from './gbdt.ts
 import { linearBaseline } from './ablation.ts';
 import { economics, TREASURY_ANNUAL } from './econ.ts';
 import { placeboAuc, walkForward } from './tests.ts';
+import { termsSurvived, bandHonesty } from './terms.ts';
 
 export const MODEL_VERSION = 'log-posterior-6';
 
@@ -79,6 +80,8 @@ export function pricedPeers(snapshot: Snapshot): Peer[] {
       mcap_usd: p.mcap_usd,
       multiple,
       log_multiple: Math.log(Math.max(multiple, 1e-6)),
+      growth_7d: p.change_7d,
+      listed_at: p.listed_at,
     });
   }
   return out;
@@ -435,12 +438,38 @@ export function buildRadar(snapshot: Snapshot): Radar {
       skip: rows.filter((r) => r.econ.verdict === 'SKIP').length,
     },
     verdict_basis: { hold_days: HOLD_DAYS, position_usd: MODEL.keeper_position_usd, treasury_annual: TREASURY_ANNUAL, field_rate: field },
+    check: { ...boardCheck(rows), watchlist: snapshot.watchlist.length },
+    terms: termsSurvived(snapshot),
+    honesty: bandHonesty(snapshot, categories),
     tests: { placebo: placeboAuc(snapshot), walk: walkForward(snapshot) },
     rows,
     live,
     ledger,
     peers: peers.slice().sort((a, b) => b.mcap_usd - a.mcap_usd).slice(0, 60),
   };
+}
+
+/**
+ * The numbers the page recomputes from the rows it prints, so a reader can check the table against the file
+ * it was written from: the count, the sum of the implied caps, whether the order holds, and a hash the page
+ * recomputes itself from window.RADAR.rows. If the page's hash matches, the table on screen is the file.
+ */
+export function boardCheck(rows: Row[]): { rows: number; implied_sum: number; ordered: boolean; hash: string; watchlist: number } {
+  const implied = rows.reduce((s, r) => s + r.implied_value_usd, 0);
+  let ordered = true;
+  for (let i = 1; i < rows.length; i += 1) if (rows[i]!.implied_value_usd > rows[i - 1]!.implied_value_usd) ordered = false;
+  const key = `${rows.length}|${implied}|${rows.map((r) => r.slug).join(',')}`;
+  return { rows: rows.length, implied_sum: implied, ordered, hash: fnv1a(key), watchlist: 0 };
+}
+
+/** FNV-1a over the row keys, written identically in lib/model.ts and dashboard/app.js. */
+export function fnv1a(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
 }
 
 /** What the gate refuses, if anything: the board's shape, checked before it is written. */

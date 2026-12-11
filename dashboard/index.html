@@ -32,6 +32,30 @@
     <dl class="facts" id="facts"></dl>
   </section>
 
+  <section class="panel proof" id="panel-proof">
+    <div class="ph">
+      <h2 class="small">What the page claims, and what it cost to establish</h2>
+      <span class="pcheck" id="pcheck"></span>
+    </div>
+    <div class="pgrid">
+      <div>
+        <h3 class="small">Value terms that survive both tests</h3>
+        <table class="mini" id="termtable"></table>
+        <p class="muted small">Each term is removed, the model refitted, and every priced peer repriced without
+          it: once leave-one-out inside its own category, once walk-forward from the peers listed before it. A term
+          stays only if it helps both. On this snapshot the size curve carries the value model and the other three
+          cost more error than they remove — the table says so rather than the copy.</p>
+      </div>
+      <div>
+        <h3 class="small">Does the printed band contain the field?</h3>
+        <dl class="facts tight" id="honestyfacts"></dl>
+        <p class="muted small">Every priced peer in a category of five or more is asked whether its real market cap
+          lands inside the band the page would print for a protocol of its shape. A narrow band that catches a fifth
+          of real caps is a confident lie; this one catches the share the number says.</p>
+      </div>
+    </div>
+  </section>
+
   <section class="panel verdicts" id="panel-verdicts">
     <div class="vh">
       <h2 class="small">Where the money is, at $1,000 and 45 days</h2>
@@ -49,6 +73,7 @@
     </div>
     <div class="lbars" id="lbars"></div>
     <ul class="lnotes" id="lnotes"></ul>
+    <ul class="lcalc" id="lcalc"></ul>
   </section>
 
   <nav class="tabs" role="tablist">
@@ -235,6 +260,9 @@
         less the chain's own gas in and out and the route's fee, floored at zero, times the odds, is <em>expected</em>.
         Under the T-bill floor at <span id="mrate"></span> is a skip; over it but under the board's median odds is
         marginal; over both is a farm. The three numbers and the reason print on the row, so the call can be argued with.</li>
+      <li><strong>Terms.</strong> Each value term is refitted without itself, on every priced peer, leave-one-out and
+        walk-forward. <span id="mkept"></span> of <span id="mtested"></span> survive both, and the ones that do not are
+        printed with the error they add.</li>
       <li><strong>What the band does not say.</strong> It is the model's error on protocols like the row, not a
         promise about the row. A 502× band on a category with one peer means the category has one peer, not that the
         protocol is a coin flip.</li>

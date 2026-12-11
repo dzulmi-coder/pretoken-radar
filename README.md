@@ -10,7 +10,7 @@ An entry for make.fun's **token-radar-01** bounty: rank the protocols in the sea
 have no token yet by what their token would be worth if it launched, cost a $1,000 position in each at what
 the route actually charges, and hand the reader a verdict instead of a slogan.
 
-This is the fourth build. The first ranked by a peer multiple on a TVL-sorted board (rank/TVL correlation
+This is the fifth build. The first ranked by a peer multiple on a TVL-sorted board (rank/TVL correlation
 0.93). The second added launch odds and ranked on a payout. The third ranked the token's implied market cap
 and moved the odds to gradient-boosted trees (held-out AUC 0.912 against a 0.759 logistic baseline on the
 same folds). This one turns the farm plan into money:
@@ -29,8 +29,16 @@ same folds). This one turns the farm plan into money:
    Pricing each priced peer from the peers listed before it (walk-forward) gives log MAE 1.537 against
    1.757 for a constant, a 1.14× improvement that no fit saw the future to get. Both ship in `lib/tests.ts`
    and print on the page.
-4. **All 758 protocols are still accounted for.** The board ranks 198; the ledger puts the other 560 in a
-   bucket with a reason and the buckets close at 758.
+4. **All 758 protocols are still accounted for**, and the page recomputes the file. The ledger puts the other
+   560 in a bucket with a reason and the buckets close at 758; under it, the page re-derives the row count,
+   the implied-cap total, the ordering and an FNV-1a checksum from `window.RADAR.rows` and prints each
+   against `board.json`'s own — so the table on screen is provably the file.
+5. **Every value term is tested, and only one survives.** Each term is removed, the model refitted and every
+   priced peer repriced without it, leave-one-out and walk-forward: the size curve improves both (1.818 vs
+   1.690 LOO, 1.879 vs 1.562 walk), and the category centre, seven-day growth and age each cost more error
+   than they remove. The table prints all four with both numbers, and the copy no longer claims four terms
+   where one carries the model. The printed band catches 60% of real caps in categories of five or more
+   peers, against a 277× median width: a band a reader can check against the field, not a promise.
 
 ## The value model is chosen by a test, not by taste
 

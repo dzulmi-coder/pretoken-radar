@@ -321,3 +321,18 @@ svg text { fill: var(--text-3); font-size: 9px; font-family: var(--mono); }
   #board td, #board th { padding-left: 7px; padding-right: 7px; }
   #board td.name { min-width: 150px; }
 }
+
+.proof { padding: var(--s4) var(--s5); margin-bottom: var(--s4); }
+.ph { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s4); flex-wrap: wrap; }
+.pcheck { font-family: var(--mono); font-size: 12px; color: var(--text-2); }
+.pcheck b { color: var(--text); }
+.pgrid { display: grid; grid-template-columns: 1.1fr 1fr; gap: var(--s5); margin-top: var(--s3); }
+.pgrid h3 { margin: 0 0 var(--s2); }
+.facts.tight { grid-template-columns: 1fr; gap: 4px; margin: 0 0 var(--s2); }
+@media (max-width: 860px) { .pgrid { grid-template-columns: 1fr; } }
+
+.lcalc { list-style: none; padding: 0; margin: var(--s3) 0 0; display: flex; flex-wrap: wrap; gap: 6px 18px; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+.lcalc b { color: var(--text-2); }
+.lcalc code { color: var(--text-2); }
+.lcalc .ok { color: var(--lime); }
+.lcalc .bad { color: var(--rose); }

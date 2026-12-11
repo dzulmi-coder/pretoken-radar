@@ -38,6 +38,8 @@
   const worstModel = D.validation.models[D.validation.models.length - 1];
   const facts = [
     ['rows worth farming', `${D.verdicts.farm} of ${D.board_size}`, D.verdicts.farm > 0 ? 'good' : 'warn'],
+    ['value terms surviving', `${D.terms.kept} of ${D.terms.tested}`, D.terms.kept > 0 ? 'good' : 'warn'],
+    ['band catches real caps', pct(D.honesty.share), 'good'],
     ['shuffled-label AUC', D.tests.placebo.mean.toFixed(3), ''],
     ['real held-out AUC', held.auc.toFixed(3), held.auc >= 0.7 ? 'good' : 'warn'],
     ['walk-forward improvement', `${D.tests.walk.improvement.toFixed(2)}×`, 'good'],
@@ -54,6 +56,41 @@
     .map((b) => `<div class="lbar" title="${esc(b.title)}: ${b.count}"><i style="flex:${b.count};background:${LCOLOR[b.key] ?? '#333'}"></i></div>`)
     .join('');
   $('lnotes').innerHTML = LB.map((b) => `<li><span class="sw" style="background:${LCOLOR[b.key] ?? '#333'}"></span><b>${b.count}</b> ${esc(b.title)} <em>${esc(b.note)}</em></li>`).join('');
+
+  // The page recomputes the file's numbers from the rows it was given, so the table can be checked.
+  const fnv1a = (text) => {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < text.length; i += 1) {
+      h ^= text.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h.toString(16).padStart(8, '0');
+  };
+  const impliedSum = D.rows.reduce((s, r) => s + r.implied_value_usd, 0);
+  const recomputed = fnv1a(`${D.rows.length}|${impliedSum}|${D.rows.map((r) => r.slug).join(',')}`);
+  const ordered = D.rows.every((r, i) => i === 0 || r.implied_value_usd <= D.rows[i - 1].implied_value_usd);
+  const C = D.check;
+  const ok = (b) => (b ? 'ok' : 'bad');
+  $('lcalc').innerHTML = [
+    `this table = <code>board.json</code>: <b>${D.rows.length}</b> of <b>${C.rows}</b> rows recomputed here ${C.rows === D.rows.length ? '✓' : '✗'}`,
+    `rank 1 to ${D.rows.length} in order of implied cap, never rising ${ok(ordered)}`,
+    `sum of implied caps <b>${money(impliedSum)}</b> against the file's <b>${money(C.implied_sum)}</b> ${ok(Math.abs(impliedSum - C.implied_sum) < 1)}`,
+    `checksum <b>${recomputed}</b> against the file's <b>${C.hash}</b> ${ok(recomputed === C.hash)}`,
+    `watchlist ${D.rows.filter((r) => D.watchlist_slugs.includes(r.slug)).length} of <b>${C.watchlist}</b> carried ${ok(D.rows.filter((r) => D.watchlist_slugs.includes(r.slug)).length === C.watchlist)}`,
+  ].map((t) => `<li>${t}</li>`).join('');
+
+  // ---------------------------------------------------------------- proof strip
+  const T2 = D.terms;
+  const H2 = D.honesty;
+  $('pcheck').innerHTML = `<b>${T2.kept}</b> of <b>${T2.tested}</b> value terms survive both tests · band catches <b>${pct(H2.share)}</b> of real caps · placebo AUC <b>${D.tests.placebo.mean.toFixed(3)}</b> · walk-forward <b>${D.tests.walk.improvement.toFixed(2)}×</b>`;
+  $('termtable').innerHTML =
+    `<tr><th>Term</th><th class="num">LOO w/</th><th class="num">LOO w/o</th><th class="num">Walk w/</th><th class="num">Walk w/o</th><th class="num">Verdict</th></tr>` +
+    T2.rows.map((r) => `<tr><td>${esc(r.term)}</td><td class="num dim">${r.loo_with.toFixed(3)}</td><td class="num">${r.loo_without.toFixed(3)}</td><td class="num dim">${r.walk_with.toFixed(3)}</td><td class="num">${r.walk_without.toFixed(3)}</td><td class="num"><span class="verdict ${r.kept ? 'farm' : 'skip'}">${r.kept ? 'kept' : 'dropped'}</span></td></tr>`).join('');
+  $('honestyfacts').innerHTML = [
+    ['real caps inside the band', `${H2.inside} of ${H2.rows}`],
+    ['share caught', pct(H2.share)],
+    ['median band width', `${H2.width.toFixed(0)}×`],
+  ].map(([k, v]) => `<div><dt>${esc(k)}</dt><dd class="${k === 'share caught' ? 'good' : ''}">${esc(v)}</dd></div>`).join('');
 
   // ---------------------------------------------------------------- verdicts
   const V = D.verdicts;
@@ -423,6 +460,8 @@
   $('mrows').textContent = D.board_size;
   $('mwatch').textContent = D.watchlist_size;
   $('mledger').textContent = D.ledger.sum;
+  $('mkept').textContent = D.terms.kept;
+  $('mtested').textContent = D.terms.tested;
   $('mhold').textContent = D.verdict_basis.hold_days;
   $('mrate').textContent = `${(D.verdict_basis.treasury_annual * 100).toFixed(2)}%`;
 

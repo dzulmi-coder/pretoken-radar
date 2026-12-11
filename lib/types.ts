@@ -47,6 +47,9 @@ export interface Peer {
   mcap_usd: number;
   multiple: number;
   log_multiple: number;
+  /** The peer's own seven-day growth and listing date, so a term test can price it as the board would. */
+  growth_7d: number | null;
+  listed_at: string | null;
 }
 
 export interface CategoryBasis {
@@ -151,6 +154,15 @@ export interface Radar {
   /** How many rows each verdict covers, so the page can print the split it acts on. */
   verdicts: { farm: number; marginal: number; skip: number };
   verdict_basis: { hold_days: number; position_usd: number; treasury_annual: number; field_rate: number };
+  /** What the page recomputes from the rows it prints, so the table can be checked against the file. */
+  check: { rows: number; implied_sum: number; ordered: boolean; hash: string; watchlist: number };
+  /** Whether each value term earns its place, and how much of the field's own caps the printed band catches. */
+  terms: {
+    rows: { term: string; loo_with: number; loo_without: number; walk_with: number; walk_without: number; kept: boolean }[];
+    kept: number;
+    tested: number;
+  };
+  honesty: { inside: number; rows: number; share: number; width: number };
   /** Tests that are not measures of the model's own fit: a shuffled-label placebo and a walk-forward value. */
   tests: {
     placebo: { mean: number; sd: number; draws: number };
