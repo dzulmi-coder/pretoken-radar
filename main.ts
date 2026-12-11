@@ -1,16 +1,18 @@
-// Token Radar entry (Node 22, standard library only).
+// Token Radar entry (Node 22, the standard library only).
 //
-// Reads the sealed snapshot, scores every pre-token protocol against the priced peers in its own
-// category, writes /output/board.json and the dashboard's data.js, copies dashboard/ and screenshots/
-// to /output, and writes /output/dossier.json with the vendored make.fun library. The scorer rebuilds
-// the dossier from /output and compares bytes, so it is written last and from the same directory.
+// Reads the sealed snapshot, fits two models on it (what a token would be worth, and whether one ever
+// launches), writes /output/board.json and the dashboard's data.js, copies dashboard/ and screenshots/ to
+// /output, and writes /output/dossier.json with the vendored make.fun library. The scorer rebuilds the
+// dossier from /output and compares bytes, so it is written last and from the same directory.
 //
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boardIssue, buildRadar, dataScript, parseSnapshot } from './lib/model.ts';
+import { buildRadar, boardIssue } from './lib/model.ts';
+import { dataScript, parseSnapshot, SnapshotError } from './lib/snapshot.ts';
+import { validate } from './lib/validate.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -18,6 +20,7 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 const TEXT_MAX_BYTES = 65_536;
 const SCREENSHOT_CAPS = { max: 4, max_bytes: 524_288 };
 const IMAGE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
+const DASHBOARD_CAPS = { max_files: 400, max_bytes: 4_194_304 };
 
 function arg(name: string, fallback: string): string {
   const at = process.argv.indexOf(`--${name}`);
@@ -34,16 +37,25 @@ if (!existsSync(inputFile)) {
 }
 const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
-const snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
-const { board, radar } = buildRadar(snapshot);
-const issue = boardIssue(board, snapshot);
+let snapshot;
+try {
+  snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
+} catch (e) {
+  if (!(e instanceof SnapshotError)) throw e;
+  process.stderr.write(`token radar: ${e.message}\n`);
+  process.exit(2);
+}
+
+const radar = buildRadar(snapshot);
+radar.validation = validate(snapshot);
+const issue = boardIssue(radar.rows, snapshot);
 if (issue !== null) {
   process.stderr.write(`token radar: the model wrote a board the gate refuses: ${issue}\n`);
   process.exit(1);
 }
 
 mkdirSync(out, { recursive: true });
-writeFileSync(join(out, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
+writeFileSync(join(out, 'board.json'), `${JSON.stringify({ rows: radar.rows })}\n`);
 writeFileSync(join(out, 'data.js'), dataScript(radar));
 
 function copyFiles(from: string, to: string): string[] {
@@ -71,14 +83,20 @@ for (const name of shots) {
     process.stderr.write(`token radar: screenshots/${name}: a name is letters, digits and . _ -, 1 to 128 characters\n`);
     process.exit(1);
   }
+  if (statSync(join(out, 'screenshots', name)).size > SCREENSHOT_CAPS.max_bytes) {
+    process.stderr.write(`token radar: screenshots/${name} is over ${SCREENSHOT_CAPS.max_bytes} bytes\n`);
+    process.exit(1);
+  }
 }
 
 writeFileSync(
   join(out, 'dossier.json'),
-  buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }),
+  buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: DASHBOARD_CAPS }),
 );
 
+const held = radar.odds.held_out;
 process.stdout.write(
-  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} watchlist, ${radar.priced_count} priced peers, ${board.length} rows scored (${radar.early_size} early)\n` +
+  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} watchlist, ${radar.priced_count} priced peers, ${radar.rows.length} rows scored (${radar.early_size} under the floor)\n` +
+    `token radar: value model wins by ${(radar.validation.models[0]!.mae_log).toFixed(3)} log MAE over ${radar.validation.rows} held-out peers; odds held-out AUC ${held.auc.toFixed(3)} Brier ${held.brier.toFixed(3)}\n` +
     `token radar: wrote board.json, data.js, dashboard (${page.length} files), screenshots (${shots.length}) and dossier.json\n`,
 );
