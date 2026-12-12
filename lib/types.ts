@@ -85,6 +85,10 @@ export interface Row {
   /** position_payout_usd x odds. */
   position_expected_usd: number;
   multiple: number;
+  /** The three factors `multiple` is the product of, in the order the panel prints them. */
+  base_multiple: number;
+  growth_mult: number;
+  maturity_mult: number;
   peer_count: number;
   odds: number;
   odds_lo: number;

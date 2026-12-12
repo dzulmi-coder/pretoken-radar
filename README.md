@@ -10,10 +10,11 @@ An entry for make.fun's **token-radar-01** bounty: rank the protocols in the sea
 have no token yet by what their token would be worth if it launched, cost a $1,000 position in each at what
 the route actually charges, and hand the reader a verdict instead of a slogan.
 
-This is the fifth build. The first ranked by a peer multiple on a TVL-sorted board (rank/TVL correlation
+This is the sixth build. The first ranked by a peer multiple on a TVL-sorted board (rank/TVL correlation
 0.93). The second added launch odds and ranked on a payout. The third ranked the token's implied market cap
 and moved the odds to gradient-boosted trees (held-out AUC 0.912 against a 0.759 logistic baseline on the
-same folds). This one turns the farm plan into money:
+same folds). The fourth turned the farm plan into money and the fifth tested every value term. This one
+puts the six numbers that decide above the fold and makes each farm step carry its own cost and time:
 
 1. **Every row gets a verdict, and the verdict is arithmetic.** `$1,000`, the row's own multiple, less the
    chain's gas both ways and the route's fee, times the odds, over the keeper's hours, against a T-bill
@@ -39,6 +40,21 @@ same folds). This one turns the farm plan into money:
    than they remove. The table prints all four with both numbers, and the copy no longer claims four terms
    where one carries the model. The printed band catches 60% of real caps in categories of five or more
    peers, against a 277× median width: a band a reader can check against the field, not a promise.
+6. **The six numbers that decide are the first thing on the page.** Terms kept, the band's honesty, the
+   placebo, the walk-forward, the farm count and the watchlist coverage sit in a row of cards above the
+   ledger, each with the figure it is measured against: 1 of 4 terms, 50 of 83 real caps, 0.493 ± 0.023 AUC
+   against a coin, 1.54 against 1.76 log MAE over 75 peers, 93 farm of 198, 40 of 40. A reader who
+   disagrees with the headline can see which of the six to argue with instead of scrolling for it.
+7. **Every farm step carries what it costs and how long it takes**, in that order at the end of the line, on
+   all 1,584 steps across the board. `lib/model.ts`'s `validateBoard` refuses a row whose step has no `Cost:`
+   or no `Time:`, so the promise cannot drift from the build. The plan is eight steps: confirm the record
+   and read the terms, fund a wallet, open through the category's own route, split the entry in two halves
+   half a window apart, hold and check weekly, log it, close in two steps, and withdraw entirely if no token
+   has come by day 75.
+8. **The implied cap shows its own arithmetic.** The detail view prints TVL, the market's multiple for that
+   size and category, the seven-day growth factor, the age factor and the odds, as a running product that
+   ends on the board's own number, and `validateBoard` recomputes it and refuses a row that does not match.
+   The board carries a `no token for` column beside the multiple, so the age the model prices is on the row.
 
 ## The value model is chosen by a test, not by taste
 

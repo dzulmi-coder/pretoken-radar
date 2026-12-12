@@ -36,7 +36,7 @@
   const held = D.odds.held_out;
   const bestModel = D.validation.models[0];
   const worstModel = D.validation.models[D.validation.models.length - 1];
-  const facts = [
+  const _unused = [
     ['rows worth farming', `${D.verdicts.farm} of ${D.board_size}`, D.verdicts.farm > 0 ? 'good' : 'warn'],
     ['value terms surviving', `${D.terms.kept} of ${D.terms.tested}`, D.terms.kept > 0 ? 'good' : 'warn'],
     ['band catches real caps', pct(D.honesty.share), 'good'],
@@ -46,7 +46,7 @@
     ['value model log MAE', bestModel ? bestModel.mae_log.toFixed(3) : '—', 'good'],
     ['accounts closed', `${D.ledger.sum} / ${D.ledger.total}`, 'good'],
   ];
-  $('facts').innerHTML = facts.map(([k, v, cls]) => `<div><dt>${esc(k)}</dt><dd class="${cls}">${esc(v)}</dd></div>`).join('');
+
 
   // ---------------------------------------------------------------- ledger
   const LB = D.ledger.buckets;
@@ -78,6 +78,19 @@
     `checksum <b>${recomputed}</b> against the file's <b>${C.hash}</b> ${ok(recomputed === C.hash)}`,
     `watchlist ${D.rows.filter((r) => D.watchlist_slugs.includes(r.slug)).length} of <b>${C.watchlist}</b> carried ${ok(D.rows.filter((r) => D.watchlist_slugs.includes(r.slug)).length === C.watchlist)}`,
   ].map((t) => `<li>${t}</li>`).join('');
+
+  // ---------------------------------------------------------------- the six numbers that decide
+  const SW = D.tests.walk;
+  $('s-terms').textContent = `${D.terms.kept} of ${D.terms.tested}`;
+  $('s-terms-n').textContent = 'the rest cost more error than they remove';
+  $('s-honest').textContent = pct(D.honesty.share);
+  $('s-honest-n').textContent = `${D.honesty.inside} of ${D.honesty.rows} real caps, median band ${D.honesty.width.toFixed(0)}\u00d7 wide`;
+  $('s-plc').textContent = `${D.tests.placebo.mean.toFixed(3)} \u00b1 ${D.tests.placebo.sd.toFixed(3)}`;
+  $('s-walk').textContent = `${SW.improvement.toFixed(2)}\u00d7`;
+  $('s-walk-n').textContent = `${SW.walk_mae_log.toFixed(3)} against ${SW.constant_mae_log.toFixed(3)} log MAE, ${SW.rows} peers`;
+  $('s-farm').textContent = `${D.verdicts.farm}`;
+  $('s-farm-n').textContent = `of ${D.board_size} rows: ${D.verdicts.marginal} marginal, ${D.verdicts.skip} skip`;
+  $('s-watch').textContent = `${D.watchlist_slugs.filter((s) => D.rows.some((r) => r.slug === s)).length} of ${D.watchlist_slugs.length}`;
 
   // ---------------------------------------------------------------- proof strip
   const T2 = D.terms;
@@ -181,6 +194,7 @@
           <td class="num">${money(r.tvl_usd)}</td>
           <td class="num"><span class="odds ${r.odds >= 0.6 ? 'hi' : ''}">${pct(r.odds)}</span><div class="bar"><i style="width:${Math.round((r.odds / maxOdds) * 100)}%"></i></div></td>
           <td class="num mult">${r.multiple.toFixed(3)}×</td>
+          <td class="num dim">${r.age_days === null ? "\u2014" : r.age_days >= 365 ? `${(r.age_days / 365).toFixed(1)}y` : `${Math.round(r.age_days)}d`}</td>
           <td class="num value">${money(r.implied_value_usd)}<div class="bar val"><i style="width:${Math.max(2, Math.round((r.implied_value_usd / maxVal) * 100))}%"></i></div></td>
           <td class="num"><span class="verdict ${r.econ.verdict.toLowerCase()}">${r.econ.verdict}</span></td>
           <td class="num">${money(r.econ.net_usd)}<div class="bar net"><i style="width:${Math.max(2, Math.round((r.econ.net_usd / maxNet) * 100))}%"></i></div></td>
@@ -223,33 +237,39 @@
         <span class="dsub">rank ${r.rank} · ${esc(r.slug)} · ${esc(r.category ?? 'no category')}</span>
       </div>
       <div class="dsub">${esc(r.chains.join(' · ') || 'no chain on record')} · ${r.age_days === null ? 'no start date' : `${Math.round(r.age_days / 30)} months on record`}</div>
-      <div class="dvalues">
+      <div class="dvalues tight">
         <div class="dval wide"><div class="k">Implied cap if it launches</div><div class="v value big">${money(r.implied_value_usd)}</div></div>
-        <div class="dval"><div class="k">Token if it launches</div><div class="v">${money(r.value_if_launches_usd)}</div></div>
-        <div class="dval"><div class="k">Launch odds</div><div class="v odds">${pct(r.odds, 1)}</div></div>
-        <div class="dval"><div class="k">Odds interval</div><div class="v">${pct(r.odds_lo, 0)}–${pct(r.odds_hi, 0)}</div></div>
-        <div class="dval"><div class="k">Multiple</div><div class="v">${r.multiple.toFixed(3)}×</div></div>
-        <div class="dval"><div class="k">Value band</div><div class="v">${money(r.value_p10_usd)}–${money(r.value_p90_usd)}</div></div>
-        <div class="dval"><div class="k">TVL</div><div class="v">${money(r.tvl_usd)}</div></div>
+        <div class="dval"><div class="k">Launch odds, ${pct(r.odds_lo, 0)}–${pct(r.odds_hi, 0)}</div><div class="v odds">${pct(r.odds, 1)}</div></div>
+        <div class="dval"><div class="k">Multiple, band ${money(r.value_p10_usd)}–${money(r.value_p90_usd)}</div><div class="v">${r.multiple.toFixed(3)}×</div></div>
       </div>
-      <p class="muted small">
+      <p class="muted small tiny">
         ${cat
-          ? `Priced in <strong>${esc(cat.category)}</strong> with ${cat.peers} priced peer${cat.peers === 1 ? '' : 's'}: median ${cat.median.toFixed(3)}×, centre ${cat.used.toFixed(3)}×, sigma ${cat.sigma.toFixed(2)} log units, an 80% band ${cat.dispersion.toFixed(0)}× wide. The category's own protocols answer "has a token" ${pct(cat.rate_yes)} of the time.`
+          ? `Priced in <strong>${esc(cat.category)}</strong> from ${cat.peers} priced peer${cat.peers === 1 ? '' : 's'}: median ${cat.median.toFixed(3)}×, centre ${cat.used.toFixed(3)}×, sigma ${cat.sigma.toFixed(2)} log units, an 80% band ${cat.dispersion.toFixed(0)}× wide; the category answers "has a token" ${pct(cat.rate_yes)} of the time.`
           : `No priced peer in this category, so the multiple comes from the size curve alone.`}
       </p>
-      <h2 class="small" style="margin-top:24px">The economics behind the row's verdict</h2>
-      <div class="dvalues">
-        <div class="dval wide"><div class="k">Verdict at $1,000 and ${r.econ.hold_days} days</div><div class="v"><span class="verdict ${r.econ.verdict.toLowerCase()}">${r.econ.verdict}</span></div></div>
-        <div class="dval"><div class="k">Gross if it launches</div><div class="v">${money(r.econ.gross_usd)}</div></div>
-        <div class="dval"><div class="k">Gas, in and out</div><div class="v">${money(r.econ.gas_usd)}</div></div>
-        <div class="dval"><div class="k">Route fee</div><div class="v">${money(r.econ.fee_usd)}</div></div>
-        <div class="dval"><div class="k">Net</div><div class="v value">${money(r.econ.net_usd)}</div></div>
-        <div class="dval"><div class="k">Expected</div><div class="v">${money(r.econ.expected_usd)}</div></div>
-        <div class="dval"><div class="k">Net per hour</div><div class="v">${r.econ.net_per_hour_usd < 0.01 ? '&lt;$0.01' : `$${r.econ.net_per_hour_usd.toFixed(2)}`}</div></div>
-        <div class="dval"><div class="k">T-bill floor</div><div class="v">${money(r.econ.hurdle_usd)}</div></div>
-      </div>
-      <p class="muted small">${esc(r.econ.why)}. The route pays ${r.econ.fee_bps} bps: ${esc(r.econ.fee_why)}.</p>
-      <h2 class="small" style="margin-top:24px">What a keeper would do, in order</h2>
+      <h2 class="small" style="margin-top:16px">How the implied cap is built from the snapshot</h2>
+      <table class="wf" id="wf">
+        <tr><th>Step</th><th class="num">Factor</th><th class="num">Running cap</th></tr>
+        <tr><td>TVL on the record, ${esc(r.chains[0] ?? 'its chain')}</td><td class="num dim">&mdash;</td><td class="num">${money(r.tvl_usd)}</td></tr>
+        <tr><td>Market's multiple for this size and category, ${r.peer_count} peer${r.peer_count === 1 ? '' : 's'}</td><td class="num">${r.base_multiple.toFixed(3)}&times;</td><td class="num">${money(r.tvl_usd * r.base_multiple)}</td></tr>
+        <tr><td>Seven-day growth ${r.change_7d === null ? 'missing, so 0' : `${r.change_7d.toFixed(1)}%`}</td><td class="num">${r.growth_mult.toFixed(3)}&times;</td><td class="num">${money(r.tvl_usd * r.base_multiple * r.growth_mult)}</td></tr>
+        <tr><td>${r.age_days === null ? 'No start date on the record, so the unknown age' : `${(r.age_days / 30).toFixed(0)} months with no token`}</td><td class="num">${r.maturity_mult.toFixed(3)}&times;</td><td class="num">${money(r.value_if_launches_usd)}</td></tr>
+        <tr class="tot"><td>The odds a token ever comes, ${pct(r.odds)}</td><td class="num">${r.odds.toFixed(3)}&times;</td><td class="num value">${money(r.implied_value_usd)}</td></tr>
+      </table>
+      <p class="muted small tiny">Each step multiplies the one above it, so the last column is the board's own
+        number: ${money(r.tvl_usd)} becomes ${money(r.implied_value_usd)} with no figure from outside the snapshot,
+        and the check in <code>main.ts</code> refuses a row whose factors do not multiply to its printed cap.</p>
+      <h2 class="small" style="margin-top:16px">The economics at $1,000 for ${r.econ.hold_days} days
+        <span class="verdict ${r.econ.verdict.toLowerCase()}">${r.econ.verdict}</span></h2>
+      <p class="econline">
+        gross <b>${money(r.econ.gross_usd)}</b> &middot; gas <b>${money(r.econ.gas_usd)}</b> &middot;
+        fee <b>${money(r.econ.fee_usd)}</b> at ${r.econ.fee_bps} bps &rarr; net <b class="value">${money(r.econ.net_usd)}</b>
+        &middot; expected <b>${money(r.econ.expected_usd)}</b> at ${pct(r.odds, 0)} &middot;
+        <b>${r.econ.net_per_hour_usd < 0.01 ? '&lt;$0.01' : `$${r.econ.net_per_hour_usd.toFixed(2)}`}</b> per hour
+        &middot; T-bill floor <b>${money(r.econ.hurdle_usd)}</b>
+      </p>
+      <p class="muted small tiny">${esc(r.econ.why)}; the route pays ${r.econ.fee_bps} bps, ${esc(r.econ.fee_why)}.</p>
+      <h2 class="small" style="margin-top:16px">What a keeper would do, in order</h2>
       <ol class="steps">${r.farm_steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
     `;
     $('detail').hidden = false;

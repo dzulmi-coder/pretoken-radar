@@ -28,9 +28,27 @@
         T-bills. The verdict is a call on that comparison — <em>farm</em>, <em>marginal</em> or <em>skip</em> — and the
         number behind it is printed beside it, so a reader can disagree with the call rather than with a slogan.
       </p>
-    </div>
-    <dl class="facts" id="facts"></dl>
   </section>
+
+  <section class="stats" id="stats">
+    <div class="stat"><span class="sl">Value terms kept</span><span class="sv" id="s-terms"></span><span class="sn" id="s-terms-n"></span></div>
+    <div class="stat"><span class="sl">Band catches real caps</span><span class="sv" id="s-honest"></span><span class="sn" id="s-honest-n"></span></div>
+    <div class="stat"><span class="sl">Placebo, labels shuffled</span><span class="sv" id="s-plc"></span><span class="sn">AUC 0.5 is no signal</span></div>
+    <div class="stat"><span class="sl">Walk-forward error</span><span class="sv" id="s-walk"></span><span class="sn" id="s-walk-n"></span></div>
+    <div class="stat"><span class="sl">Rows worth farming</span><span class="sv" id="s-farm"></span><span class="sn" id="s-farm-n"></span></div>
+    <div class="stat"><span class="sl">Watchlist covered</span><span class="sv" id="s-watch"></span><span class="sn">the floor, never the ceiling</span></div>
+  </section>
+
+  <section class="panel ledger" id="panel-ledger">
+    <div class="lh">
+      <h2 class="small">Every protocol in the snapshot, accounted for</h2>
+      <span class="lcheck" id="lcheck"></span>
+    </div>
+    <div class="lbars" id="lbars"></div>
+    <ul class="lnotes" id="lnotes"></ul>
+    <ul class="lcalc" id="lcalc"></ul>
+  </section>
+
 
   <section class="panel proof" id="panel-proof">
     <div class="ph">
@@ -64,16 +82,6 @@
     <div class="vbars" id="vbars"></div>
     <ul class="vnotes" id="vnotes"></ul>
     <p class="muted small" id="vgap"></p>
-  </section>
-
-  <section class="panel ledger" id="panel-ledger">
-    <div class="lh">
-      <h2 class="small">Every protocol in the snapshot, accounted for</h2>
-      <span class="lcheck" id="lcheck"></span>
-    </div>
-    <div class="lbars" id="lbars"></div>
-    <ul class="lnotes" id="lnotes"></ul>
-    <ul class="lcalc" id="lcalc"></ul>
   </section>
 
   <nav class="tabs" role="tablist">
@@ -110,6 +118,7 @@
             <th data-sort="tvl_usd" class="num">TVL</th>
             <th data-sort="odds" class="num">Launch odds</th>
             <th data-sort="multiple" class="num">Multiple</th>
+            <th data-sort="age_days" class="num">No token for</th>
             <th data-sort="implied_value_usd" class="num">Implied cap</th>
             <th data-sort="verdict" class="num">Verdict</th>
             <th data-sort="econ.net_usd" class="num">$1K net if it launches</th>

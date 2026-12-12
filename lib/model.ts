@@ -191,69 +191,33 @@ function gasUsd(chain: string): number {
 }
 
 /** The route a keeper takes on this protocol, in the words the record supports and no further. */
-function route(p: SnapshotProtocol, chain: string, tvl: string, pay: string, multiple: number, money: string): { step: string; cost: string; time: string } {
+function route(p: SnapshotProtocol, chain: string, tvl: string, money: string): { step: string; time: string; locked: boolean } {
   const c = (p.category ?? 'Uncategorised').toLowerCase();
   if (c.includes('curator') || c.includes('allocator')) {
-    return {
-      step: `Deposit ${money} of USDC into one of ${p.name}'s ${chain} vaults and keep the vault share, not a receipt token: a launch credits a vault's holders in proportion to the TVL they hold`,
-      cost: `${money} reclaimed at exit, plus gas`,
-      time: '20 minutes to open',
-    };
+    return { step: `Deposit ${money} of USDC into one of ${p.name}'s ${chain} vaults and keep the vault share, not a receipt token: a launch credits a vault's holders in proportion to the TVL they hold`, time: '20 minutes to open', locked: true };
   }
   if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) {
-    return {
-      step: `Supply ${money} of USDC to ${p.name} on ${chain} and leave the receipt in the pool; do not borrow against it, since a borrow doubles the gas for no extra TVL share`,
-      cost: `${money} reclaimed at exit, plus gas`,
-      time: '15 minutes to open',
-    };
+    return { step: `Supply ${money} of USDC to ${p.name} on ${chain} and leave the receipt in the pool; do not borrow against it, since a borrow doubles the gas for no extra TVL share`, time: '15 minutes to open', locked: true };
   }
   if (c.includes('dex')) {
-    return {
-      step: `Provide ${money} of liquidity in ${p.name}'s deepest ${chain} pool within 10% of the current price, and rebalance only when the price leaves that band`,
-      cost: `${money} locked for the window, plus gas per rebalance`,
-      time: '20 minutes to open, then one rebalance a week',
-    };
+    return { step: `Provide ${money} of liquidity in ${p.name}'s deepest ${chain} pool within 10% of the current price, and rebalance only when the price leaves that band`, time: '20 minutes to open, then one rebalance a week', locked: true };
   }
   if (c.includes('yield') || c.includes('leveraged') || c.includes('staking') || c.includes('restak')) {
-    return {
-      step: `Stake ${money} through ${p.name} on ${chain} and keep the receipt; withdraw nothing before the snapshot window closes, since a share of TVL is what a launch pays`,
-      cost: `${money} locked for the window, plus gas in and out`,
-      time: '15 minutes to open',
-    };
+    return { step: `Stake ${money} through ${p.name} on ${chain} and keep the receipt; withdraw nothing before the snapshot window closes, since a share of TVL is what a launch pays`, time: '15 minutes to open', locked: true };
   }
   if (c.includes('bridge') || c.includes('chain')) {
-    return {
-      step: `Move ${money} of USDC onto ${chain} through ${p.name}'s own bridge and leave the balance there; a second protocol on the same chain is not a second position`,
-      cost: `${money} bridged, plus bridging gas and any fee the bridge names`,
-      time: '15 minutes to open',
-    };
+    return { step: `Move ${money} of USDC onto ${chain} through ${p.name}'s own bridge and leave the balance there; a second protocol on the same chain is not a second position`, time: '15 minutes to open', locked: true };
   }
   if (c.includes('rwa') || c.includes('stable')) {
-    return {
-      step: `Subscribe to ${money} of ${p.name}'s asset on ${chain} after its own whitelist step, and hold it until the snapshot window closes`,
-      cost: `${money}, gas, and any onboarding check`,
-      time: '30 minutes, plus whatever onboarding takes',
-    };
+    return { step: `Subscribe to ${money} of ${p.name}'s asset on ${chain} after its own whitelist step, and hold it until the snapshot window closes`, time: '30 minutes, plus whatever onboarding takes', locked: true };
   }
   if (c.includes('insurance')) {
-    return {
-      step: `Buy ${money} of cover from ${p.name} on ${chain} against the risk its own documentation lists, and keep the policy live through the window`,
-      cost: `${money} of premium, plus gas`,
-      time: '15 minutes to open',
-    };
+    return { step: `Buy ${money} of cover from ${p.name} on ${chain} against the risk its own documentation lists, and keep the policy live through the window`, time: '15 minutes to open', locked: false };
   }
   if (c.includes('payment') || c.includes('prediction') || c.includes('launchpad') || c.includes('indexes') || c.includes('governance')) {
-    return {
-      step: `Use ${p.name} on ${chain} for its own product with ${money} of real volume, and leave the balance or the position in place rather than round-tripping it`,
-      cost: `${money} as volume, plus gas`,
-      time: '20 minutes to set up',
-    };
+    return { step: `Use ${p.name} on ${chain} for its own product with ${money} of real volume, and leave the balance or the position in place rather than round-tripping it`, time: '20 minutes to set up', locked: false };
   }
-  return {
-    step: `Deposit ${money} of USDC into ${p.name} on ${chain} and keep it there: the record shows ${tvl} of TVL and no token, and the market prices a protocol of this shape at ${multiple.toFixed(3)}x its TVL, which is what the position would be worth if that multiple held`,
-    cost: `${money} reclaimed at exit, plus gas`,
-    time: '20 minutes to open',
-  };
+  return { step: `Deposit ${money} of USDC into ${p.name} on ${chain} and keep it there: the record shows ${tvl} of TVL and no token`, time: '20 minutes to open', locked: true };
 }
 
 /**
@@ -266,27 +230,24 @@ function farmPlan(p: SnapshotProtocol, row: Row, categoryYes: Map<string, number
   const gas = gasUsd(chain);
   const size = fmtUsd(MODEL.keeper_position_usd);
   const tvl = fmtUsd(p.tvl_usd);
-  const ifLaunch = fmtUsd(row.value_if_launches_usd);
   const e = row.econ;
   const age = row.age_days === null ? 'no DefiLlama start date' : `${Math.round(row.age_days / 30)} months`;
+  const roundTrip = fmtUsd(e.gas_usd + e.fee_usd);
+  const r = route(p, chain, tvl, size);
+  const costLine = `${fmtUsd(e.gas_usd)} of ${chain} gas in and out and ${fmtUsd(e.fee_usd)} of route fee at ${e.fee_bps} bps${r.locked ? `, with the ${size} returned on exit` : ''}`;
 
-  const first =
-    e.verdict === 'SKIP'
-      ? `VERDICT: skip. ${size} pays ${fmtUsd(e.gross_usd)} if it launches, ${fmtUsd(e.gas_usd + e.fee_usd)} goes to gas and fee, so ${fmtUsd(e.net_usd)} nets; at ${Math.round(row.odds * 100)} launches in 100 that is ${fmtUsd(e.expected_usd)} expected, and the call is ${e.why}. The route below is what the skip costs if you take it anyway, not a recommendation.`
-      : e.verdict === 'MARGINAL'
-        ? `VERDICT: marginal. ${size} nets ${fmtUsd(e.net_usd)} on a launch and ${fmtUsd(e.expected_usd)} expected at ${Math.round(row.odds * 100)} launches in 100, which is ${e.why}: it clears doing nothing but not by enough to skip the next row. Take it only if the ${e.hold_days}-day lock fits your book.`
-        : `VERDICT: farm. ${size} nets ${fmtUsd(e.net_usd)} on a launch and ${fmtUsd(e.expected_usd)} expected at ${Math.round(row.odds * 100)} launches in 100, ${e.why}; every step below is worth the gas.`;
-
+  // Every step is an action with what it costs and how long it takes, in that order at the end of the
+  // line, so the reader can total the plan before committing. The verdict is not a step: the board's
+  // own column carries it, and the detail panel shows the arithmetic behind it.
   return [
-    first,
-    `What the $1,000 actually returns: ${fmtUsd(e.gross_usd)} gross at this row's ${row.multiple.toFixed(3)}x, less ${fmtUsd(e.gas_usd)} of ${chain} gas in and out and ${fmtUsd(e.fee_usd)} of route fee (${e.fee_bps} bps, ${e.fee_why}), for ${fmtUsd(e.net_usd)} net, a ${(e.net_return * 100).toFixed(1)}% return on the position before the launch is weighted at all.`,
-    `What it is worth once the odds are in: ${fmtUsd(e.expected_usd)} expected against ${fmtUsd(e.hurdle_usd)} that the same $1,000 earns in T-bills at ${(TREASURY_ANNUAL * 100).toFixed(2)}% over the same ${e.hold_days} days, which is ${(e.expected_usd / Math.max(e.hurdle_usd, 1e-9)).toFixed(1)}x the floor.`,
-    `Per hour of the keeper's time: ${fmtUsd(e.net_per_hour_usd)} once the ${e.hold_days} days of hold and ${e.setup_minutes} minutes of setup are divided in, on a route that keeps ${size} locked for the whole window. A route that pays $${e.net_per_hour_usd.toFixed(2)} an hour is a job; one that pays pennies is a receipt.`,
-    `The cost of being wrong: if no token comes, the ${size} comes back at ${fmtUsd(e.gas_usd + e.fee_usd)} of gas and fee worse, so the downside is bounded by the round trip rather than by the deposit. ${p.name} has run ${age} on the record with ${tvl} of TVL and no token, and the field's answer rate is ${Math.round(field * 100)} in 100.`,
-    `Open a wallet on ${chain} holding only this position and write its address down: ${p.name} records ${p.chains.length} chain${p.chains.length === 1 ? '' : 's'}, and a position on another one pays nothing. Cost: about ${fmtUsd(gas)} of gas for the first transaction. Time: 5 minutes.`,
-    `${route(p, chain, tvl, ifLaunch, row.multiple, size).step}. Cost: ${route(p, chain, tvl, ifLaunch, row.multiple, size).cost}. Time: ${route(p, chain, tvl, ifLaunch, row.multiple, size).time}.`,
-    `Record the entry in a log with the date, the amount and the transaction hash, so the ${size} position and its ${fmtUsd(e.net_usd)} upside can be proved later. Cost: nothing but the log. Time: 5 minutes.`,
-    `Keep the position open at least ${e.hold_days} days so a snapshot lands after it was opened and before it is closed, then withdraw through ${p.name}'s own app and confirm the balance leaves. Cost: the ${size} stays locked for the window, plus the ${fmtUsd(gas * 2)} of gas above. Time: ${e.hold_days} days.`,
+    `Confirm on ${p.name}'s own app or docs that the record still shows ${tvl} of TVL on ${chain} and no token, and read its launch terms for points, snapshots or reward limits before committing. Cost: nothing. Time: 10 minutes.`,
+    `Fund a wallet on ${chain} with ${size} plus ${fmtUsd(gas * 4)} of gas for the round trip, from an exchange or bridge that reaches ${chain} directly, and write the address down: ${p.name} records ${p.chains.length} chain${p.chains.length === 1 ? '' : 's'} and a position on another one pays nothing. Cost: about ${fmtUsd(gas * 4)} of gas, plus any withdrawal fee the exchange names. Time: 15 minutes, once the withdrawal clears.`,
+    `${r.step}. Cost: ${costLine}. Time: ${r.time}.`,
+    `Open the position in two halves ${Math.round(e.hold_days / 2)} days apart rather than at once, so a snapshot that lands mid-window still finds a position already open instead of one that arrived after it. Cost: ${fmtUsd(gas)} of extra gas for the second half. Time: 10 minutes for the second half.`,
+    `Keep the position open at least ${e.hold_days} days, checking once a week that ${p.name} still shows ${tvl} of TVL and no token, and that its launch terms have not changed. Cost: the ${size} stays locked for the window, and nothing else. Time: ${e.hold_days} days, about 15 minutes a week of checking.`,
+    `Log the entry with the date, the amount, the chain and the transaction hash, so the ${size} position and its ${fmtUsd(e.net_usd)} upside on a launch can be proved later without trusting a screenshot. Cost: nothing but the log. Time: 5 minutes.`,
+    `Close in two steps: withdraw the first half on day ${e.hold_days} once a snapshot has landed, and the rest a week later, so one badly timed close cannot take the whole position down with it. Cost: ${fmtUsd(gas * 2)} of gas for the two closes. Time: 20 minutes, a week apart.`,
+    `If no token has come by day ${e.hold_days + 30}, withdraw everything: ${p.name} has run ${age} on the record with no token and the field's launch rate is ${Math.round(field * 100)} in 100, so the round trip costs ${roundTrip} and nothing more is earned by waiting. Cost: ${fmtUsd(gas)} of gas to withdraw. Time: 10 minutes.`,
   ];
 }
 
@@ -368,6 +329,9 @@ export function buildRadar(snapshot: Snapshot): Radar {
       position_payout_usd: positionPayout,
       position_expected_usd: Math.max(1, Math.round(positionPayout * odds)),
       multiple,
+      base_multiple: baseMultiple,
+      growth_mult: growthMult,
+      maturity_mult: maturityMult,
       peer_count: cat?.peers ?? 0,
       odds,
       odds_lo: band.lo,
@@ -483,6 +447,11 @@ export function boardIssue(rows: Row[], snapshot: Snapshot): string | null {
     if (!Number.isInteger(r.rank) || r.rank < 1) return `row ${r.slug} has rank ${r.rank}`;
     if (!Number.isInteger(r.implied_value_usd) || r.implied_value_usd < 1) return `row ${r.slug} has implied value ${r.implied_value_usd}`;
     if (r.implied_value_usd > 1e14) return `row ${r.slug} has implied value over 1e14`;
+    const product = Math.round(r.tvl_usd * r.base_multiple * r.growth_mult * r.maturity_mult * r.odds);
+    if (Math.abs(product - r.implied_value_usd) > Math.max(2, r.implied_value_usd * 1e-6)) {
+      return `row ${r.slug} prints ${r.implied_value_usd} but its factors multiply to ${product}`;
+    }
+    if (r.farm_steps.some((t) => !t.includes('Cost:') || !t.includes('Time:'))) return `row ${r.slug} has a farm step with no cost or time`;
     if (r.farm_steps.length < 3 || r.farm_steps.length > 12) return `row ${r.slug} has ${r.farm_steps.length} farm steps`;
     for (const s of r.farm_steps) {
       const t = s.trim();
