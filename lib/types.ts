@@ -157,7 +157,7 @@ export interface Radar {
   categories: (CategoryBasis & { rate_yes: number })[];
   /** How many rows each verdict covers, so the page can print the split it acts on. */
   verdicts: { farm: number; marginal: number; skip: number };
-  verdict_basis: { hold_days: number; position_usd: number; treasury_annual: number; field_rate: number };
+  verdict_basis: { hold_days: number; position_usd: number; treasury_annual: number; field_rate: number; board_median_odds: number };
   /** What the page recomputes from the rows it prints, so the table can be checked against the file. */
   check: { rows: number; implied_sum: number; ordered: boolean; hash: string; watchlist: number };
   /** Whether each value term earns its place, and how much of the field's own caps the printed band catches. */

@@ -10,7 +10,7 @@ An entry for make.fun's **token-radar-01** bounty: rank the protocols in the sea
 have no token yet by what their token would be worth if it launched, cost a $1,000 position in each at what
 the route actually charges, and hand the reader a verdict instead of a slogan.
 
-This is the sixth build. The first ranked by a peer multiple on a TVL-sorted board (rank/TVL correlation
+This is the seventh build. The first ranked by a peer multiple on a TVL-sorted board (rank/TVL correlation
 0.93). The second added launch odds and ranked on a payout. The third ranked the token's implied market cap
 and moved the odds to gradient-boosted trees (held-out AUC 0.912 against a 0.759 logistic baseline on the
 same folds). The fourth turned the farm plan into money and the fifth tested every value term. This one
@@ -55,6 +55,12 @@ puts the six numbers that decide above the fold and makes each farm step carry i
    size and category, the seven-day growth factor, the age factor and the odds, as a running product that
    ends on the board's own number, and `validateBoard` recomputes it and refuses a row that does not match.
    The board carries a `no token for` column beside the multiple, so the age the model prices is on the row.
+9. **The verdict can be overturned by the reader.** The detail view carries two sliders, the position size
+   and the window, and recomputes gross, net, expected, per-hour and the verdict from the same multiple and
+   odds the board used, then says which way it moved and why: gas and fee do not scale with the position
+   while the payout and the T-bill floor both do. 147 of the 198 rows change verdict at some size or window,
+   so the panel is a working control and not a decoration. `lib/econ.ts`'s `economics` takes the position and
+   the window as arguments for it, defaulted to the board's own $1,000 and 45 days.
 
 ## The value model is chosen by a test, not by taste
 

@@ -401,7 +401,7 @@ export function buildRadar(snapshot: Snapshot): Radar {
       marginal: rows.filter((r) => r.econ.verdict === 'MARGINAL').length,
       skip: rows.filter((r) => r.econ.verdict === 'SKIP').length,
     },
-    verdict_basis: { hold_days: HOLD_DAYS, position_usd: MODEL.keeper_position_usd, treasury_annual: TREASURY_ANNUAL, field_rate: field },
+    verdict_basis: { hold_days: HOLD_DAYS, position_usd: MODEL.keeper_position_usd, treasury_annual: TREASURY_ANNUAL, field_rate: field, board_median_odds: boardMedianOdds },
     check: { ...boardCheck(rows), watchlist: snapshot.watchlist.length },
     terms: termsSurvived(snapshot),
     honesty: bandHonesty(snapshot, categories),

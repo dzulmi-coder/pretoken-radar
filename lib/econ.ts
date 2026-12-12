@@ -79,8 +79,11 @@ export function economics(
   field: number,
   /** The board's own median odds: a row above it launches more often than the typical row does. */
   boardMedianOdds: number,
+  /** Overrides for the reader's own sliders: the position size and how long it stays open. */
+  positionUsd = 1_000,
+  holdDays = 45,
 ): Economics {
-  const position = 1_000;
+  const position = positionUsd;
   const chain = p.chains.length > 0 ? p.chains[0]! : 'its main chain';
   const gas = chainGas(chain) * 2;
   const fee = routeFee(p.category);
@@ -88,7 +91,6 @@ export function economics(
   const feeUsd = (position * fee.bps) / 10_000 * 2;
   const net = Math.max(0, gross - gas - feeUsd);
   const expected = net * odds;
-  const holdDays = 45;
   const setupMinutes = 30;
   const hours = holdDays * 24 + setupMinutes / 60;
   const perHour = expected / hours;

@@ -227,9 +227,11 @@
 
   // ---------------------------------------------------------------- detail
   const bySlug = new Map(rows.map((r) => [r.slug, r]));
+  let CURRENT = null;
   function openDetail(slug) {
     const r = bySlug.get(slug);
     if (!r) return;
+    CURRENT = r;
     const cat = D.categories.find((c) => c.category === (r.category ?? 'Uncategorised'));
     $('dbody').innerHTML = `
       <div class="dhead">
@@ -256,9 +258,8 @@
         <tr><td>${r.age_days === null ? 'No start date on the record, so the unknown age' : `${(r.age_days / 30).toFixed(0)} months with no token`}</td><td class="num">${r.maturity_mult.toFixed(3)}&times;</td><td class="num">${money(r.value_if_launches_usd)}</td></tr>
         <tr class="tot"><td>The odds a token ever comes, ${pct(r.odds)}</td><td class="num">${r.odds.toFixed(3)}&times;</td><td class="num value">${money(r.implied_value_usd)}</td></tr>
       </table>
-      <p class="muted small tiny">Each step multiplies the one above it, so the last column is the board's own
-        number: ${money(r.tvl_usd)} becomes ${money(r.implied_value_usd)} with no figure from outside the snapshot,
-        and the check in <code>main.ts</code> refuses a row whose factors do not multiply to its printed cap.</p>
+      <p class="muted small tiny">Each step multiplies the last, ending on the board's own number; <code>main.ts</code>
+        refuses a row whose factors do not multiply to it.</p>
       <h2 class="small" style="margin-top:16px">The economics at $1,000 for ${r.econ.hold_days} days
         <span class="verdict ${r.econ.verdict.toLowerCase()}">${r.econ.verdict}</span></h2>
       <p class="econline">
@@ -268,17 +269,47 @@
         <b>${r.econ.net_per_hour_usd < 0.01 ? '&lt;$0.01' : `$${r.econ.net_per_hour_usd.toFixed(2)}`}</b> per hour
         &middot; T-bill floor <b>${money(r.econ.hurdle_usd)}</b>
       </p>
-      <p class="muted small tiny">${esc(r.econ.why)}; the route pays ${r.econ.fee_bps} bps, ${esc(r.econ.fee_why)}.</p>
-      <h2 class="small" style="margin-top:16px">What a keeper would do, in order</h2>
+      <p class="muted small tiny">${esc(r.econ.why)}.</p>
+      <h2 class="small" style="margin-top:16px">Recompute the verdict at your own size and window</h2>
+      <div class="sim" id="sim">
+        <label class="simrow"><span>Position</span><input type="range" id="simp" min="100" max="25000" step="100" value="1000"><b id="simpv">$1,000</b></label>
+        <label class="simrow"><span>Held for</span><input type="range" id="simh" min="7" max="180" step="1" value="45"><b id="simhv">45 days</b></label>
+        <p class="econline" id="simout"></p>
+        <p class="muted small tiny" id="simwhy"></p>
+      </div>
+      <h2 class="small" style="margin-top:16px">What a keeper would do at $1,000 and 45 days, in order</h2>
       <ol class="steps">${r.farm_steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
     `;
     $('detail').hidden = false;
+    $('simp').addEventListener('input', () => sim(CURRENT));
+    $('simh').addEventListener('input', () => sim(CURRENT));
+    sim(CURRENT);
     $('dclose').focus();
   }
   $('rows').addEventListener('click', (e) => {
     const tr = e.target.closest('tr[data-slug]');
     if (tr) openDetail(tr.dataset.slug);
   });
+  // The reader's own size and window, recomputed from the same factors the board used.
+  const sim = (row) => {
+    const pos = Number($('simp').value);
+    const days = Number($('simh').value);
+    const gas = row.econ.gas_usd;
+    const fee = row.econ.fee_usd;
+    const gross = pos * row.multiple;
+    const net = Math.max(0, gross - gas - fee);
+    const expected = net * row.odds;
+    const hours = days * 24 + row.econ.setup_minutes / 60;
+    const perHour = expected / hours;
+    const hurdle = pos * 0.043 * (days / 365);
+    const verdict = gross <= gas + fee ? 'SKIP' : expected <= hurdle ? 'SKIP' : row.odds < D.verdict_basis.board_median_odds ? 'MARGINAL' : 'FARM';
+    $('simpv').textContent = money(pos);
+    $('simhv').textContent = `${days} days`;
+    $('simout').innerHTML = `gross <b>${money(gross)}</b> &middot; net <b>${money(net)}</b> &middot; expected <b>${money(expected)}</b> &middot; <b>${perHour < 0.01 ? '&lt;$0.01' : `$${perHour.toFixed(2)}`}</b> per hour &middot; floor <b>${money(hurdle)}</b> &middot; <span class="verdict ${verdict.toLowerCase()}">${verdict}</span>`;
+    $('simwhy').textContent = verdict === row.econ.verdict
+      ? `The board's own call at $1,000 and 45 days stays ${row.econ.verdict} at this size and window.`
+      : `The board calls it ${row.econ.verdict} at $1,000 and 45 days; here it is ${verdict}. Gas and fee do not scale with the position, the payout and the T-bill floor both do.`;
+  };
   $('dclose').addEventListener('click', () => { $('detail').hidden = true; });
   $('detail').addEventListener('click', (e) => { if (e.target === $('detail')) $('detail').hidden = true; });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('detail').hidden = true; });
